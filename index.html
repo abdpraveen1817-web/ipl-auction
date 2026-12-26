@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Auction League (unofficial fan game)</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:radial-gradient(circle at 50% -20%,#24357a,#080b1a 60%) fixed;color:#eef1ff;font:14px/1.5 Inter,sans-serif}
+main{max-width:980px;margin:auto;padding:16px}h1,h2,h3{font-family:'Barlow Condensed',sans-serif;margin:8px 0;letter-spacing:.02em}h1{font-size:42px;color:#ffcb45}
+.box{background:#121936e8;border:1px solid #2c3768;border-radius:12px;padding:14px;margin:10px 0;overflow-x:auto;animation:in .3s}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+button,select,input,textarea{font:inherit;color:#eef1ff;background:#1d2750;border:1px solid #3b4986;border-radius:8px;padding:8px 14px;margin:3px}
+button{cursor:pointer;font-weight:600}.go{background:#ffcb45;border-color:#ffcb45;color:#171100}textarea{width:95%;height:80px}
+.badge{display:inline-grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--c);color:#fff;font:800 14px 'Barlow Condensed';border:2px solid #fff8;vertical-align:middle;margin-right:6px}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}.grid .box{margin:0}
+table{border-collapse:collapse;width:100%}td,th{padding:5px 7px;text-align:left;border-bottom:1px solid #2c3768}tr.me{background:#ffcb4522}
+.big{font:800 54px 'Barlow Condensed';color:#ffcb45}.center{text-align:center}
+</style></head><body><main id="app"></main>
+<script>
+const T=[['CSK','Chennai Super Kings','#d9a400'],['DC','Delhi Capitals','#1a5fc4'],['GT','Gujarat Titans','#1c2b4a'],['KKR','Kolkata Knight Riders','#4b2a86'],['LSG','Lucknow Super Giants','#0f8f9e'],['MI','Mumbai Indians','#0b4ea2'],['PBKS','Punjab Kings','#c8102e'],['RR','Rajasthan Royals','#d63384'],['RCB','Royal Challengers Bengaluru','#a4101f'],['SRH','Sunrisers Hyderabad','#e8640c']];
+// name:role:rating, * = overseas. Starter list: check against current squads.
+const STARS={CSK:'Ruturaj Gaikwad:BAT:86,Sanju Samson:WK:89,Noor Ahmad*:BOWL:85,Dewald Brevis*:BAT:82',DC:'KL Rahul:WK:89,Axar Patel:AR:87,Kuldeep Yadav:BOWL:89,Mitchell Starc*:BOWL:88',GT:'Shubman Gill:BAT:92,Sai Sudharsan:BAT:89,Rashid Khan*:BOWL:91,Jos Buttler*:WK:89,Mohammed Siraj:BOWL:85',KKR:'Rinku Singh:BAT:83,Sunil Narine*:AR:89,Varun Chakaravarthy:BOWL:88,Cameron Green*:AR:85',LSG:'Nicholas Pooran*:WK:88,Mitchell Marsh*:AR:86,Mohammed Shami:BOWL:84',MI:'Rohit Sharma:BAT:86,Suryakumar Yadav:BAT:90,Tilak Varma:BAT:87,Jasprit Bumrah:BOWL:97',PBKS:'Shreyas Iyer:BAT:90,Arshdeep Singh:BOWL:89,Yuzvendra Chahal:BOWL:84,Prabhsimran Singh:WK:82',RR:'Yashasvi Jaiswal:BAT:91,Vaibhav Sooryavanshi:BAT:87,Ravindra Jadeja:AR:86,Jofra Archer*:BOWL:86',RCB:'Virat Kohli:BAT:95,Rajat Patidar:BAT:86,Phil Salt*:WK:86,Josh Hazlewood*:BOWL:89,Bhuvneshwar Kumar:BOWL:86',SRH:'Travis Head*:BAT:89,Abhishek Sharma:AR:91,Heinrich Klaasen*:WK:91,Pat Cummins*:AR:89,Ishan Kishan:WK:86'};
+const $=id=>document.getElementById(id),R=Math.random,fix=x=>Math.round(x*100)/100,cr=x=>'₹'+fix(x)+' cr';
+const esc=s=>String(s).replace(/[<>&"]/g,'');
+const badge=t=>`<span class="badge" style="--c:${t.col}">${t.id}</span>`;
+let custom=null,teams,me,mode,purse,pool,unsold,lot,season,timer,auto,quick=false;
+const salary=p=>fix(Math.max(.3,(p.rt-60)**2/50));
+const base=p=>p.rt>=85?2:p.rt>=75?1:.3;
+const tier=p=>p.rt>=90?'Marquee':p.rt>=80?'Star':p.rt>=70?'Good':'Rising';
+const player=(n,t,r,o,rt)=>({n,t,r,o,rt,runs:0,balls:0,six:0,wk:0});
+function makePlayers(){
+ if(custom)return custom.map(a=>player(...a));
+ const all=[],roles=['BAT','BOWL','AR','BOWL','WK','BAT','BOWL'];
+ T.forEach(([id])=>{const s=STARS[id].split(',').map(x=>{const[n,r,rt]=x.split(':');return player(n.replace('*',''),id,r,n.includes('*')?1:0,+rt)});
+  for(let i=s.length;i<18;i++)s.push(player(`${id} squad ${i+1}`,id,roles[i%7],i%6===0?1:0,62+Math.floor(R()*16)));all.push(...s)});
+ for(let i=1;i<=50;i++)all.push(player('Free agent '+i,'',roles[i%7],i%4===0?1:0,62+Math.floor(R()*20)));
+ return all}
+const fits=(t,p)=>t.squad.length<25&&(!p.o||t.squad.filter(x=>x.o).length<8);
+// keep enough money back to reach 18 players
+const spend=t=>fix(t.purse-Math.max(0,17-t.squad.length)*.3);
+function home(){clearInterval(timer);clearInterval(auto);
+ $('app').innerHTML=`<h1>Auction League</h1><p>Unofficial fan game. Ratings are estimates.</p><div class="box"><select id="mode"><option value="mega">Mega auction</option><option value="mini">Mini auction</option></select> Purse (₹ cr) <input id="purse" type="number" value="130" min="60" style="width:90px"><h3>Pick your team</h3>${T.map(([id,n,c],i)=>`<button data-pick="${i}">${badge({id,col:c})}${n}</button>`).join('')}</div>
+ <div class="box"><h3>Use your own player list (optional)</h3>One per line: name,team code,BAT/BOWL/AR/WK,overseas 1 or 0,rating. Leave team blank for free agents. Include at least 250 players.<textarea id="csv"></textarea><span id="msg"></span></div>`}
+function pick(i){
+ const lines=$('csv').value.trim();
+ if(lines){const a=lines.split('\n').map(l=>l.split(',').map(x=>x.trim())).map(([n,t,r,o,rt])=>[esc(n),t,r,+o,+rt]);
+  if(a.length<250||a.some(x=>!x[0]||!['BAT','BOWL','AR','WK'].includes(x[2])||!(x[4]>0))){$('msg').textContent='Check the list: 250 or more valid lines are needed.';return}custom=a}else custom=null;
+ mode=$('mode').value;purse=Math.max(60,+$('purse').value||130);
+ const all=makePlayers();
+ teams=T.map(([id,name,col])=>({id,name,col,purse,rtm:0,squad:[],old:all.filter(p=>p.t===id).sort((a,b)=>b.rt-a.rt)}));
+ me=teams[i];pool=all.filter(p=>!teams.some(t=>t.id===p.t));retention()}
+function retention(){
+ let total=0;const picked=new Set();
+ me.old.forEach((p,j)=>{if(mode==='mega'?j<4:total+salary(p)<purse-10){picked.add(j);total+=salary(p)}});
+ $('app').innerHTML=`<h2>${badge(me)}Retain your players</h2><p>${mode==='mega'?'Keep up to 6. RTM cards = 6 minus the number kept.':'Keep any number that fits your purse. No RTM.'}</p><div class="box">${me.old.map((p,j)=>`<label style="display:inline-block;width:270px"><input type="checkbox" value="${j}" ${picked.has(j)?'checked':''}>${p.n} (${p.r}, ${p.rt})</label>`).join('')}</div><span id="msg"></span> <button class="go" data-act="retain">Start auction</button>`}
+const SLABS=[18,14,11,18,14,4];
+const keepCost=list=>list.reduce((s,p,i)=>s+(mode==='mega'?SLABS[i]:salary(p)),0);
+function retain(){
+ const mine=[...document.querySelectorAll('input:checked')].map(x=>me.old[x.value]);
+ if(mode==='mega'&&mine.length>6||mine.length>25||mine.filter(p=>p.o).length>8||keepCost(mine)>purse-5){$('msg').textContent='Too many players, overseas players or too costly.';return}
+ teams.forEach(t=>{let k=t===me?mine:t.old.slice(0,mode==='mega'?4:14);while(keepCost(k)>purse-10&&t!==me)k=k.slice(0,-1);
+  t.squad=[...k];t.purse=fix(purse-keepCost(k));t.rtm=mode==='mega'?6-k.length:0;pool.push(...t.old.filter(p=>!k.includes(p)))});
+ pool.sort((a,b)=>b.rt-a.rt);unsold=[];nextLot()}
+const step=b=>b<2?.2:b<8?.25:.5;
+function nextLot(){
+ clearInterval(timer);const p=pool.shift();if(!p)return unsoldRound();
+ lot={p,bid:0,lead:null,left:8,max:new Map(teams.filter(t=>t!==me).map(t=>[t,salary(p)*(.65+R()*.65)*(t.squad.length<18?1.1:.8)]))};
+ if(quick){while(aiBid());return sell()}
+ showLot();timer=setInterval(()=>{if(R()<.6&&aiBid())lot.left=8;else lot.left--;lot.left<=0?sell():showLot()},800)}
+const price=()=>fix(lot.lead?lot.bid+step(lot.bid):base(lot.p));
+function aiBid(){const v=price(),c=[...lot.max].filter(([t,m])=>t!==lot.lead&&m>=v&&spend(t)>=v&&fits(t,lot.p));if(!c.length)return false;
+ lot.lead=c[Math.floor(R()*c.length)][0];lot.bid=v;return true}
+function showLot(){const{p,lead,bid,left}=lot,can=lead!==me&&spend(me)>=price()&&fits(me,p);
+ $('app').innerHTML=`<div class="box center"><h1>${p.n}</h1>${tier(p)} ${p.r}, rating ${p.rt}${p.o?', overseas':''}<div class="big">${cr(lead?bid:base(p))}</div>${lead?badge(lead)+lead.name:'Base price'}<h3>Closing in ${left}</h3><button class="go" data-act="bid" ${can?'':'disabled'}>Bid ${cr(price())}</button><button data-act="pass">Pass</button><button data-act="quick">Auto-finish auction</button></div><div class="box">${badge(me)}Purse ${cr(me.purse)}, squad ${me.squad.length}, RTM ${me.rtm}, players left ${pool.length}<br>${me.squad.map(x=>x.n).join(', ')}</div>`}
+function give(t,p,v){t.squad.push(p);t.purse=fix(t.purse-v)}
+function sell(){
+ clearInterval(timer);const{p,lead,bid}=lot;
+ if(!lead){unsold.push(p);return later()}
+ const old=teams.find(t=>t.id===p.t);
+ if(old&&old!==lead&&old.rtm&&spend(old)>=bid&&fits(old,p)){
+  if(old===me&&!quick){$('app').innerHTML=`<div class="box center"><h2>${p.n} sold to ${lead.name} for ${cr(bid)}</h2><button class="go" data-act="rtm">Use RTM (${me.rtm} left)</button><button data-act="nortm">Let him go</button></div>`;return}
+  if(old!==me&&lot.max.get(old)>=bid){old.rtm--;give(old,p,bid);return later()}}
+ give(lead,p,bid);later()}
+const later=()=>{if(!quick)nextLot()};
+function quickAll(){quick=true;clearInterval(timer);while(aiBid());sell();while(pool.length)nextLot();quick=false;unsoldRound()}
+function cheapBuy(t,p){const v=base(p)/2;if(!fits(t,p)||t.purse<v)return false;give(t,p,v);unsold.splice(unsold.indexOf(p),1);return true}
+function fill(t){[...unsold].sort((a,b)=>b.rt-a.rt).forEach(p=>{if(t.squad.length<18&&base(p)/2<=fix(t.purse-(17-t.squad.length)*.15))cheapBuy(t,p)});
+ // last resort, so every team can field a side
+ while(t.squad.length<18)t.squad.push(player(`${t.id} rookie ${t.squad.length+1}`,t.id,['BAT','BOWL'][t.squad.length%2],0,60))}
+function unsoldRound(){clearInterval(timer);teams.filter(t=>t!==me).forEach(fill);
+ if(me.squad.length>=18)return startSeason();
+ $('app').innerHTML=`<h2>Unsold round: half price</h2><p>You have ${me.squad.length} players and ${cr(me.purse)}. You need 18.</p><button class="go" data-act="fill">Fill my squad automatically</button><div class="box">${unsold.map((p,i)=>`<button data-buy="${i}">${p.n} ${p.rt}, ${cr(base(p)/2)}</button>`).join('')||'No unsold players left.'}</div>`}
+function eleven(t){const s=[...t.squad].sort((a,b)=>b.rt-a.rt),x=[];const add=p=>{if(p&&x.length<11&&!x.includes(p)&&(!p.o||x.filter(q=>q.o).length<4))x.push(p)};
+ add(s.find(p=>p.r==='WK'));s.filter(p=>p.r==='BOWL'||p.r==='AR').slice(0,5).forEach(add);s.forEach(add);
+ const order={BAT:0,WK:1,AR:2,BOWL:3};return x.sort((a,b)=>order[a.r]-order[b.r]||b.rt-a.rt)}
+function innings(bat,bowl,target){
+ let attack=bowl.filter(p=>p.r==='BOWL'||p.r==='AR').sort((a,b)=>b.rt-a.rt).slice(0,5);if(attack.length<5)attack=bowl.slice(-5);
+ let runs=0,w=0,balls=0,s=0,n=1;
+ while(balls<120&&w<10&&!(target&&runs>=target)){
+  const b=bat[s],bw=attack[Math.floor(balls/6)%attack.length],edge=(b.rt-bw.rt)/100;balls++;b.balls++;
+  if(R()<Math.max(.02,(b.r==='BOWL'?.09:.052)-edge*.12)){w++;bw.wk++;s=n++}
+  else{let x=R()-edge*.35;const v=x<.055?6:x<.17?4:x<.19?3:x<.27?2:x<.66?1:0;runs+=v;b.runs+=v;if(v===6)b.six++;if(v%2)[s,n]=s<n&&n<bat.length?[s,n]:[s,n];}
+  if(balls%6===0&&n<bat.length&&w<10&&R()<.5)[s,n]=[s,n]}
+ return{runs,w,balls}}
+function startSeason(){
+ const games=[];teams.forEach((a,i)=>teams.slice(i+1).forEach(b=>games.push([a,b])));games.sort(()=>R()-.5);
+ teams.forEach(t=>Object.assign(t,{P:0,W:0,L:0,pts:0,rf:0,of:0,ra:0,oa:0,xi:eleven(t)}));
+ season={games,i:0,log:[],champ:null,q:[]};showSeason()}
+const nrr=t=>t.of?t.rf/t.of-t.ra/t.oa:0;
+const table=()=>[...teams].sort((a,b)=>b.pts-a.pts||nrr(b)-nrr(a));
+function play(){
+ const s=season;if(s.champ)return;
+ const league=s.i<s.games.length;let a,b,label='Match '+(s.i+1);
+ if(league)[a,b]=s.games[s.i];
+ else{const k=s.i-s.games.length;if(k===0)s.seed=table();const d=s.seed;[a,b]=[[d[0],d[1]],[d[2],d[3]],[s.q[0]?.lose,s.q[1]?.win],[s.q[0]?.win,s.q[2]?.win]][k];label=['Qualifier 1','Eliminator','Qualifier 2','Final'][k]}
+ if(R()<.5)[a,b]=[b,a];
+ const x=innings(a.xi,b.xi),y=innings(b.xi,a.xi,x.runs+1);
+ const win=y.runs>x.runs?b:y.runs<x.runs?a:R()<.5?a:b,lose=win===a?b:a;
+ if(league){[[a,x,y],[b,y,x]].forEach(([t,f,g])=>{t.P++;t.rf+=f.runs;t.of+=f.w===10?20:f.balls/6;t.ra+=g.runs;t.oa+=g.w===10?20:g.balls/6});win.W++;win.pts+=2;lose.L++}
+ else{s.q.push({win,lose});if(label==='Final')s.champ=win}
+ s.log.unshift(`${label}: ${a.id} ${x.runs}/${x.w}, ${b.id} ${y.runs}/${y.w}. ${win.name} won${x.runs===y.runs?' the super over':''}.`);s.i++}
+const all=()=>teams.flatMap(t=>t.squad.map(p=>({...p,team:t.id})));
+const board=(title,key,f=key)=>`<div class="box"><h3>${title}</h3><table>${all().filter(p=>f(p)>0).sort((a,b)=>f(b)-f(a)).slice(0,5).map(p=>`<tr><td>${p.n}</td><td>${p.team}</td><td>${fix(key(p))}</td></tr>`).join('')}</table></div>`;
+const mvp=p=>p.runs+p.wk*22+p.six*2;
+function showSeason(){const s=season;
+ $('app').innerHTML=`<h1>${s.champ?s.champ.name+' are champions!':'Season'}</h1>${s.champ?'':`<button class="go" data-act="next">Next match</button><button data-act="auto">${auto?'Pause':'Autoplay'}</button><button data-act="end">Skip to result</button>`}<button data-act="home">New game</button>
+ <div class="box">${s.log.slice(0,4).join('<br>')||'No matches yet. Your team: '+me.name}</div>
+ <div class="box"><h3>Points table</h3><table><tr><th>Team</th><th>P</th><th>W</th><th>L</th><th>NRR</th><th>Pts</th></tr>${table().map(t=>`<tr class="${t===me?'me':''}"><td>${badge(t)}${t.id}</td><td>${t.P}</td><td>${t.W}</td><td>${t.L}</td><td>${nrr(t).toFixed(2)}</td><td>${t.pts}</td></tr>`).join('')}</table></div>
+ <div class="grid">${board('Orange Cap (runs)',p=>p.runs)}${board('Purple Cap (wickets)',p=>p.wk)}${s.champ?board('Player of the Season',mvp)+board('Emerging player (rating under 80)',mvp,p=>p.rt<80?mvp(p):0)+board('Best strike rate (100+ balls)',p=>p.runs*100/p.balls,p=>p.balls>=100?p.runs*100/p.balls:0)+board('Most sixes',p=>p.six):''}</div>`}
+const stop=()=>{clearInterval(auto);auto=null};
+const acts={home:()=>{stop();home()},retain,bid:()=>{lot.bid=price();lot.lead=me;lot.left=8;showLot()},
+ pass:()=>{clearInterval(timer);while(aiBid());sell()},quick:quickAll,
+ rtm:()=>{me.rtm--;give(me,lot.p,lot.bid);nextLot()},nortm:()=>{give(lot.lead,lot.p,lot.bid);nextLot()},
+ fill:()=>{fill(me);startSeason()},next:()=>{play();showSeason()},
+ auto:()=>{if(auto)stop();else auto=setInterval(()=>{play();if(season.champ)stop();showSeason()},900);showSeason()},
+ end:()=>{stop();while(!season.champ)play();showSeason()}};
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled)return;const d=b.dataset;
+ if(d.pick)pick(+d.pick);else if(d.buy){cheapBuy(me,unsold[d.buy]);unsoldRound()}else acts[d.act]?.()});
+home();
+</script></body></html>
