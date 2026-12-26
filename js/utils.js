@@ -124,6 +124,21 @@ export function teamBadge(team, size = 28) {
   return `<span class="team-chip">${crestSVG(team, size)}<span>${esc(team?.short || team?.id || '')}</span></span>`;
 }
 
+export const emptyStats = () => ({ matches: 0, runs: 0, balls: 0, fours: 0, sixes: 0, hs: 0, fifties: 0, hundreds: 0, wickets: 0, ballsBowled: 0, runsConceded: 0 });
+
+export const STADIUMS = {
+  CSK: { name: 'MA Chidambaram Stadium, Chennai', pitch: 'Spin / Balanced', runMult: 0.94, wkMult: 1.07 },
+  DC: { name: 'Arun Jaitley Stadium, Delhi', pitch: 'Batting Friendly', runMult: 1.06, wkMult: 0.98 },
+  GT: { name: 'Narendra Modi Stadium, Ahmedabad', pitch: 'Balanced', runMult: 1.01, wkMult: 1.0 },
+  KKR: { name: 'Eden Gardens, Kolkata', pitch: 'Batting Friendly', runMult: 1.05, wkMult: 1.01 },
+  LSG: { name: 'Ekana Cricket Stadium, Lucknow', pitch: 'Bowler Friendly', runMult: 0.91, wkMult: 1.1 },
+  MI: { name: 'Wankhede Stadium, Mumbai', pitch: 'Batting Friendly', runMult: 1.07, wkMult: 0.97 },
+  PBKS: { name: 'Mullanpur Stadium, Chandigarh', pitch: 'Balanced / Pace', runMult: 1.0, wkMult: 1.04 },
+  RR: { name: 'Sawai Mansingh Stadium, Jaipur', pitch: 'Balanced', runMult: 0.98, wkMult: 1.01 },
+  RCB: { name: 'M. Chinnaswamy Stadium, Bengaluru', pitch: 'High Scoring', runMult: 1.12, wkMult: 0.95 },
+  SRH: { name: 'Rajiv Gandhi Stadium, Hyderabad', pitch: 'Batting Friendly', runMult: 1.08, wkMult: 0.97 },
+};
+
 export function hydratePlayer(raw, idx = 0) {
   const p = {
     id: raw.id || `p_${idx}_${String(raw.name).toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
@@ -140,14 +155,16 @@ export function hydratePlayer(raw, idx = 0) {
     wk: Number(raw.wk) || (raw.role === 'WK' ? 78 : 15),
     form: Number(raw.form) || 74,
     exp: Number(raw.exp) || 70,
-    stats: raw.stats || { matches: 0, runs: 0, balls: 0, fours: 0, sixes: 0, hs: 0, fifties: 0, hundreds: 0, wickets: 0, ballsBowled: 0, runsConceded: 0 },
+    stats: raw.stats || emptyStats(),
+    career: raw.career || emptyStats(),
   };
   p.rating = raw.rating ? Math.round(Number(raw.rating)) : computeOverall(p);
   return p;
 }
 
 export function resetPlayerStats(p) {
-  p.stats = { matches: 0, runs: 0, balls: 0, fours: 0, sixes: 0, hs: 0, fifties: 0, hundreds: 0, wickets: 0, ballsBowled: 0, runsConceded: 0 };
+  p.stats = emptyStats();
+  if (!p.career) p.career = emptyStats();
   return p;
 }
 

@@ -1,4 +1,4 @@
-import { fix, resetPlayerStats, shuffle } from './utils.js';
+import { STADIUMS, emptyStats, fix, resetPlayerStats, shuffle } from './utils.js';
 
 export function buildAutoXI(team) {
   const sorted = [...team.squad].sort((a, b) => b.rating - a.rating);
@@ -71,9 +71,34 @@ export function getPointsTable(teams) {
   return [...teams].sort((a, b) => b.pts - a.pts || teamNRR(b) - teamNRR(a));
 }
 
-function simulateInnings(battingXI, bowlingXI, target = null) {
+function phaseMods(tactics, overIdx) {
+  const key = overIdx < 6 ? tactics?.pp : overIdx < 15 ? tactics?.mid : tactics?.death;
+  if (key === 'attack') return { runShift: -0.05, wkMult: 1.24 };
+  if (key === 'steady') return { runShift: 0.045, wkMult: 0.78 };
+  return { runShift: 0, wkMult: 1.0 };
+}
+
+function addCareerFromMatch(p, runs, balls, fours, sixes, wk, ballsBowled, runsConceded) {
+  if (!p.career) p.career = emptyStats();
+  p.career.matches += 1;
+  p.career.runs += runs;
+  p.career.balls += balls;
+  p.career.fours += fours;
+  p.career.sixes += sixes;
+  if (runs > p.career.hs) p.career.hs = runs;
+  if (runs >= 100) p.career.hundreds += 1;
+  else if (runs >= 50) p.career.fifties += 1;
+  p.career.wickets += wk;
+  p.career.ballsBowled += ballsBowled;
+  p.career.runsConceded += runsConceded;
+}
+
+function simulateInnings(battingXI, bowlingXI, target = null, stadium = null, batTactics = null, impactPlayer = null) {
   let attack = bowlingXI.filter((p) => p.role === 'BOWL' || p.role === 'AR').sort((a, b) => b.bowl - a.bowl).slice(0, 5);
   if (attack.length < 5) attack = bowlingXI.slice(-5);
+
+  const pitchRun = stadium?.runMult ?? 1.0;
+  const pitchWk = stadium?.wkMult ?? 1.0;
 
   const batLine = new Map(battingXI.map((p) => [p.id, { name: p.name, runs: 0, balls: 0, fours: 0, sixes: 0, out: false }]));
   const bowlLine = new Map(attack.map((p) => [p.id, { name: p.name, balls: 0, runs: 0, wk: 0 }]));
@@ -90,9 +115,10 @@ function simulateInnings(battingXI, bowlingXI, target = null) {
   while (balls < 120 && w < 10 && !(target && runs >= target)) {
     const batter = battingXI[striker] || battingXI[0];
     const bowler = attack[Math.floor(balls / 6) % attack.length];
-    const batSkill = batter.bat || batter.rating;
+    const batSkill = (batter.bat || batter.rating) + (impactPlayer ? 1.5 : 0);
     const bowlSkill = bowler.bowl || bowler.rating;
     const edge = (batSkill - bowlSkill) / 100;
+    const pm = phaseMods(batTactics, Math.floor(balls / 6));
 
     balls += 1;
     batter.stats.balls += 1;
@@ -103,7 +129,7 @@ function simulateInnings(battingXI, bowlingXI, target = null) {
     bwl.balls += 1;
     bowler.stats.ballsBowled += 1;
 
-    const wicketProb = Math.max(0.022, (batter.role === 'BOWL' ? 0.088 : 0.05) - edge * 0.11);
+    const wicketProb = Math.max(0.02, ((batter.role === 'BOWL' ? 0.088 : 0.05) - edge * 0.11) * pitchWk * pm.wkMult);
     if (Math.random() < wicketProb) {
       w += 1;
       bl.out = true;
@@ -116,7 +142,7 @@ function simulateInnings(battingXI, bowlingXI, target = null) {
         break;
       }
     } else {
-      const r = Math.random() - edge * 0.28;
+      const r = Math.random() - edge * 0.28 + pm.runShift - (pitchRun - 1) * 0.9;
       const val = r < 0.062 ? 6 : r < 0.185 ? 4 : r < 0.205 ? 3 : r < 0.29 ? 2 : r < 0.67 ? 1 : 0;
       runs += val;
       batter.stats.runs += val;
@@ -134,12 +160,20 @@ function simulateInnings(battingXI, bowlingXI, target = null) {
     }
   }
 
-  // Update HS / 50s / 100s
+  // Update HS / 50s / 100s and room-scoped Career Stats
   battingXI.forEach((p) => {
     const bl = batLine.get(p.id);
     if (bl.runs > p.stats.hs) p.stats.hs = bl.runs;
     if (bl.runs >= 100) p.stats.hundreds += 1;
     else if (bl.runs >= 50) p.stats.fifties += 1;
+    addCareerFromMatch(p, bl.runs, bl.balls, bl.fours, bl.sixes, 0, 0, 0);
+  });
+  attack.forEach((bw) => {
+    const bwl = bowlLine.get(bw.id);
+    if (!bw.career) bw.career = emptyStats();
+    bw.career.wickets += bwl.wk;
+    bw.career.ballsBowled += bwl.balls;
+    bw.career.runsConceded += bwl.runs;
   });
 
   const oversStr = `${Math.floor(balls / 6)}.${balls % 6}`;
@@ -188,9 +222,12 @@ export function playNextMatch(state) {
 
   const xiA = getTeamXI(teamA);
   const xiB = getTeamXI(teamB);
+  const stadium = STADIUMS[teamA.id] || { name: 'Neutral Stadium', pitch: 'Balanced', runMult: 1, wkMult: 1 };
+  const impA = teamA.impactId ? teamA.squad.find((p) => p.id === teamA.impactId) : null;
+  const impB = teamB.impactId ? teamB.squad.find((p) => p.id === teamB.impactId) : null;
 
-  const inn1 = simulateInnings(xiA, xiB);
-  const inn2 = simulateInnings(xiB, xiA, inn1.runs + 1);
+  const inn1 = simulateInnings(xiA, xiB, null, stadium, teamA.tactics, impA);
+  const inn2 = simulateInnings(xiB, xiA, inn1.runs + 1, stadium, teamB.tactics, impB);
 
   const superOver = inn1.runs === inn2.runs;
   const winTeam = inn2.runs > inn1.runs ? teamB : inn2.runs < inn1.runs ? teamA : Math.random() < 0.5 ? teamA : teamB;
@@ -244,6 +281,8 @@ export function playNextMatch(state) {
     winId: winTeam.id,
     winName: winTeam.name,
     margin,
+    stadium: stadium.name,
+    pitch: stadium.pitch,
     potm,
   };
   s.lastCard = card;

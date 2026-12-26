@@ -536,6 +536,12 @@ function renderAuction() {
             <div class="attr-box"><div class="ak">FORM</div><div class="av">${p.form}</div></div>
             <div class="attr-box"><div class="ak">EXP</div><div class="av">${p.exp}</div></div>
           </div>
+          ${p.career?.matches > 0
+            ? `<div class="muted" style="margin-top:10px;font-size:12px;border-top:1px solid var(--border);padding-top:8px">
+                <strong>Room Career (${state.seasonNumber > 1 ? 'S1–S' + (state.seasonNumber - 1) : 'Previous'}):</strong>
+                ${p.career.matches} M · ${p.career.runs} R (${p.career.balls ? Math.round((p.career.runs * 100) / p.career.balls) : 0} SR) · ${p.career.wickets} W${p.career.ballsBowled >= 6 ? ` (${((p.career.runsConceded * 6) / p.career.ballsBowled).toFixed(2)} Econ)` : ''} · HS ${p.career.hs}
+              </div>`
+            : ''}
         </div>
 
         <div class="bid-split">
@@ -642,6 +648,34 @@ function renderSquads() {
         <div class="kpi"><div class="label">Purse Left</div><div class="val gold">${cr(team.purse)}</div></div>
         <div class="kpi"><div class="label">XI Selected</div><div class="val">${xi.length} / 11</div></div>
       </div>
+      ${team.id === me.id
+        ? `<div class="card" style="background:var(--card-2);margin-bottom:12px">
+            <h3>Match Strategy &amp; Impact Player</h3>
+            <div class="grid-3" style="margin-top:6px">
+              <label class="field">Powerplay (Ov 1–6)
+                <select id="tac-pp">
+                  ${['steady', 'balanced', 'attack'].map((m) => `<option value="${m}" ${(team.tactics?.pp || 'balanced') === m ? 'selected' : ''}>${m[0].toUpperCase() + m.slice(1)}</option>`).join('')}
+                </select>
+              </label>
+              <label class="field">Middle Overs (Ov 7–15)
+                <select id="tac-mid">
+                  ${['steady', 'balanced', 'attack'].map((m) => `<option value="${m}" ${(team.tactics?.mid || 'balanced') === m ? 'selected' : ''}>${m[0].toUpperCase() + m.slice(1)}</option>`).join('')}
+                </select>
+              </label>
+              <label class="field">Death Overs (Ov 16–20)
+                <select id="tac-death">
+                  ${['steady', 'balanced', 'attack'].map((m) => `<option value="${m}" ${(team.tactics?.death || 'attack') === m ? 'selected' : ''}>${m[0].toUpperCase() + m.slice(1)}</option>`).join('')}
+                </select>
+              </label>
+            </div>
+            <label class="field" style="margin-top:8px;max-width:340px">Impact Player (from bench)
+              <select id="tac-impact">
+                <option value="">None</option>
+                ${team.squad.filter((p) => !xiSet.has(p.id)).map((p) => `<option value="${p.id}" ${team.impactId === p.id ? 'selected' : ''}>${esc(p.name)} (${p.role}, ${p.rating})</option>`).join('')}
+              </select>
+            </label>
+          </div>`
+        : ''}
       <div class="table-wrapper" tabindex="0" role="region" aria-label="Squad list">
         <table>
           <caption>${esc(team.name)} (${team.id}) Roster</caption>
@@ -780,6 +814,7 @@ function renderScorecardModal(card) {
             <span class="pill ${card.isPlayoff ? 'tier-elite' : 'tier-star'}">${esc(card.label)}</span>
             <h2 style="margin-top:4px">${esc(card.teamA.id)} vs ${esc(card.teamB.id)}</h2>
             <div class="muted"><strong>${esc(card.winName)}</strong> won by ${esc(card.margin)} ${card.potm ? `· POTM: <strong style="color:var(--gold)">${esc(card.potm.name)} (${esc(card.potm.line)})</strong>` : ''}</div>
+            ${card.stadium ? `<div class="muted" style="font-size:12px">📍 ${esc(card.stadium)} · ${esc(card.pitch)}</div>` : ''}
           </div>
           <button class="btn-gold btn-sm" data-act="close-card">Close ✕</button>
         </div>
@@ -1323,6 +1358,18 @@ document.addEventListener('change', (e) => {
   else if (t.id === 'db-tier') { dbFilter.tier = t.value; render(); }
   else if (t.id === 'db-cap') { dbFilter.cap = t.value; render(); }
   else if (t.id === 'tr-team') { tradeDraft.toTeamId = t.value; tradeDraft.recvId = ''; tradeDraft.msg = ''; render(); }
+  else if (t.id === 'tac-pp' || t.id === 'tac-mid' || t.id === 'tac-death') {
+    const me = myTeam();
+    if (!me.tactics) me.tactics = { pp: 'balanced', mid: 'balanced', death: 'attack' };
+    if (t.id === 'tac-pp') me.tactics.pp = t.value;
+    if (t.id === 'tac-mid') me.tactics.mid = t.value;
+    if (t.id === 'tac-death') me.tactics.death = t.value;
+    persist();
+  } else if (t.id === 'tac-impact') {
+    const me = myTeam();
+    me.impactId = t.value || null;
+    persist();
+  }
 });
 
 document.addEventListener('keydown', (e) => {

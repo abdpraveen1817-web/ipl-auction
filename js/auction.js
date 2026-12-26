@@ -2,6 +2,7 @@ import {
   MEGA_SLABS,
   basePrice,
   bidStep,
+  emptyStats,
   fairSalary,
   fix,
   getAuctionSet,
@@ -25,6 +26,7 @@ export function createNewTeams(teamDefs, allPlayers, purse) {
       .sort((a, b) => b.rating - a.rating),
     xiIds: [],
     impactId: null,
+    tactics: { pp: 'balanced', mid: 'balanced', death: 'attack' },
     P: 0,
     W: 0,
     L: 0,
@@ -63,7 +65,7 @@ export function startFreshSeason1Auction(state) {
     t.xiIds = [];
     t.impactId = null;
   });
-  const pool = state.allPlayers.map((p) => resetPlayerStats({ ...p, team: '', acquiredFor: 0, retained: false }));
+  const pool = state.allPlayers.map((p) => resetPlayerStats({ ...p, team: '', acquiredFor: 0, retained: false, career: emptyStats() }));
   const setRank = (p) => {
     if (p.rating >= 90) return 0;
     if (p.rating >= 82 && !p.overseas) return 1;
