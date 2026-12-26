@@ -651,38 +651,36 @@ function renderSquads() {
         <div class="kpi"><div class="label">Purse Left</div><div class="val gold">${cr(team.purse)}</div></div>
         <div class="kpi"><div class="label">XI Selected</div><div class="val">${xi.length} / 11</div></div>
       </div>
-      ${team.id === me.id
-        ? `<div class="card" style="background:var(--card-2);margin-bottom:12px">
-            <h3>Match Strategy &amp; Impact Player</h3>
-            <div class="grid-3" style="margin-top:6px">
-              <label class="field">Powerplay (Ov 1–6)
-                <select id="tac-pp">
-                  ${['steady', 'balanced', 'attack'].map((m) => `<option value="${m}" ${(team.tactics?.pp || 'balanced') === m ? 'selected' : ''}>${m[0].toUpperCase() + m.slice(1)}</option>`).join('')}
-                </select>
-              </label>
-              <label class="field">Middle Overs (Ov 7–15)
-                <select id="tac-mid">
-                  ${['steady', 'balanced', 'attack'].map((m) => `<option value="${m}" ${(team.tactics?.mid || 'balanced') === m ? 'selected' : ''}>${m[0].toUpperCase() + m.slice(1)}</option>`).join('')}
-                </select>
-              </label>
-              <label class="field">Death Overs (Ov 16–20)
-                <select id="tac-death">
-                  ${['steady', 'balanced', 'attack'].map((m) => `<option value="${m}" ${(team.tactics?.death || 'attack') === m ? 'selected' : ''}>${m[0].toUpperCase() + m.slice(1)}</option>`).join('')}
-                </select>
-              </label>
-            </div>
-            <label class="field" style="margin-top:8px;max-width:340px">Impact Player (from bench)
-              <select id="tac-impact">
-                <option value="">None</option>
-                ${team.squad.filter((p) => !xiSet.has(p.id)).map((p) => `<option value="${p.id}" ${team.impactId === p.id ? 'selected' : ''}>${esc(p.name)} (${p.role}, ${p.rating})</option>`).join('')}
-              </select>
-            </label>
-          </div>`
-        : ''}
+      <div class="card" style="background:var(--card-2);margin-bottom:12px">
+        <h3>${esc(team.short)} Match Strategy &amp; Impact Player</h3>
+        <div class="grid-3" style="margin-top:6px">
+          <label class="field">Powerplay (Ov 1–6)
+            <select id="tac-pp">
+              ${['steady', 'balanced', 'attack'].map((m) => `<option value="${m}" ${(team.tactics?.pp || 'balanced') === m ? 'selected' : ''}>${m[0].toUpperCase() + m.slice(1)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">Middle Overs (Ov 7–15)
+            <select id="tac-mid">
+              ${['steady', 'balanced', 'attack'].map((m) => `<option value="${m}" ${(team.tactics?.mid || 'balanced') === m ? 'selected' : ''}>${m[0].toUpperCase() + m.slice(1)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">Death Overs (Ov 16–20)
+            <select id="tac-death">
+              ${['steady', 'balanced', 'attack'].map((m) => `<option value="${m}" ${(team.tactics?.death || 'attack') === m ? 'selected' : ''}>${m[0].toUpperCase() + m.slice(1)}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        <label class="field" style="margin-top:8px;max-width:340px">Impact Player (from bench)
+          <select id="tac-impact">
+            <option value="">None</option>
+            ${team.squad.filter((p) => !xiSet.has(p.id)).map((p) => `<option value="${p.id}" ${team.impactId === p.id ? 'selected' : ''}>${esc(p.name)} (${p.role}, ${p.rating})</option>`).join('')}
+          </select>
+        </label>
+      </div>
       <div class="table-wrapper" tabindex="0" role="region" aria-label="Squad list">
         <table>
           <caption>${esc(team.name)} (${team.id}) Roster</caption>
-          <thead><tr><th>Player</th><th>Role</th><th>Country</th><th>OVR</th><th>Tier</th><th>Status</th>${team.id === me.id ? '<th>Playing XI</th>' : ''}</tr></thead>
+          <thead><tr><th>Player</th><th>Role</th><th>Country</th><th>OVR</th><th>Tier</th><th>Status</th><th>Playing XI</th></tr></thead>
           <tbody>
             ${[...team.squad]
               .sort((a, b) => b.rating - a.rating)
@@ -696,7 +694,7 @@ function renderSquads() {
                   <td class="mono"><strong>${p.rating}</strong></td>
                   <td><span class="pill ${tr.cls}">${tr.label}</span></td>
                   <td>${p.retained ? 'Retained' : p.acquiredFor ? cr(p.acquiredFor) : '—'}</td>
-                  ${team.id === me.id ? `<td><button class="btn-sm ${inXI ? 'btn-green' : 'btn-ghost'}" data-toggle-xi="${p.id}">${inXI ? 'In XI' : 'Bench'}</button></td>` : ''}
+                  <td><button class="btn-sm ${inXI ? 'btn-green' : 'btn-ghost'}" data-toggle-xi="${p.id}">${inXI ? 'In XI' : 'Bench'}</button></td>
                 </tr>`;
               })
               .join('')}
@@ -1307,17 +1305,17 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (btn.dataset.toggleXi) {
-    const me = myTeam();
+    const activeTeam = getTeam(squadViewTeamId || state.myTeamId);
     const id = btn.dataset.toggleXi;
-    const xi = new Set(me.xiIds);
+    const xi = new Set(activeTeam.xiIds);
     if (xi.has(id)) {
       if (xi.size > 1) xi.delete(id);
     } else if (xi.size < 11) {
-      const p = me.squad.find((x) => x.id === id);
-      const osInXI = [...xi].filter((x) => me.squad.find((y) => y.id === x)?.overseas).length;
+      const p = activeTeam.squad.find((x) => x.id === id);
+      const osInXI = [...xi].filter((x) => activeTeam.squad.find((y) => y.id === x)?.overseas).length;
       if (!p.overseas || osInXI < 4) xi.add(id);
     }
-    me.xiIds = [...xi];
+    activeTeam.xiIds = [...xi];
     persist();
     render();
     return;
@@ -1596,15 +1594,15 @@ document.addEventListener('change', (e) => {
   else if (t.id === 'db-cap') { dbFilter.cap = t.value; render(); }
   else if (t.id === 'tr-team') { tradeDraft.toTeamId = t.value; tradeDraft.recvId = ''; tradeDraft.msg = ''; render(); }
   else if (t.id === 'tac-pp' || t.id === 'tac-mid' || t.id === 'tac-death') {
-    const me = myTeam();
-    if (!me.tactics) me.tactics = { pp: 'balanced', mid: 'balanced', death: 'attack' };
-    if (t.id === 'tac-pp') me.tactics.pp = t.value;
-    if (t.id === 'tac-mid') me.tactics.mid = t.value;
-    if (t.id === 'tac-death') me.tactics.death = t.value;
+    const activeTeam = state.screen === 'squads' ? getTeam(squadViewTeamId || state.myTeamId) : myTeam();
+    if (!activeTeam.tactics) activeTeam.tactics = { pp: 'balanced', mid: 'balanced', death: 'attack' };
+    if (t.id === 'tac-pp') activeTeam.tactics.pp = t.value;
+    if (t.id === 'tac-mid') activeTeam.tactics.mid = t.value;
+    if (t.id === 'tac-death') activeTeam.tactics.death = t.value;
     persist();
   } else if (t.id === 'tac-impact') {
-    const me = myTeam();
-    me.impactId = t.value || null;
+    const activeTeam = state.screen === 'squads' ? getTeam(squadViewTeamId || state.myTeamId) : myTeam();
+    activeTeam.impactId = t.value || null;
     persist();
   }
 });

@@ -94,27 +94,48 @@ function addCareerFromMatch(p, runs, balls, fours, sixes, wk, ballsBowled, runsC
 }
 
 function simulateInnings(battingXI, bowlingXI, target = null, stadium = null, batTactics = null, impactPlayer = null, bowlPlan = null) {
-  let attack = [];
+  let defaultAttack = bowlingXI.filter((p) => p.role === 'BOWL' || p.role === 'AR').sort((a, b) => b.bowl - a.bowl).slice(0, 5);
+  if (defaultAttack.length < 5) defaultAttack = bowlingXI.slice(-5);
+
+  // Track exact overs bowled per bowler so PP/MID/DEATH phase plan is strictly respected
+  const oversLeft = new Map();
   if (bowlPlan) {
-    const expanded = [];
     Object.entries(bowlPlan).forEach(([pid, cfg]) => {
-      const p = bowlingXI.find((x) => x.id === pid);
-      if (p && cfg?.overs > 0) {
-        for (let k = 0; k < Math.min(4, cfg.overs); k++) expanded.push(p);
+      if (cfg?.overs > 0 && bowlingXI.some((x) => x.id === pid)) {
+        oversLeft.set(pid, Math.min(4, cfg.overs));
       }
     });
-    if (expanded.length >= 10) attack = expanded;
   }
-  if (attack.length === 0) {
-    attack = bowlingXI.filter((p) => p.role === 'BOWL' || p.role === 'AR').sort((a, b) => b.bowl - a.bowl).slice(0, 5);
-    if (attack.length < 5) attack = bowlingXI.slice(-5);
+  const hasCustomPlan = oversLeft.size > 0;
+  let lastBowlerId = null;
+
+  function pickBowlerForOver(overIdx) {
+    const phase = overIdx < 6 ? 'pp' : overIdx < 15 ? 'mid' : 'death';
+    if (hasCustomPlan) {
+      const avail = bowlingXI.filter((p) => (oversLeft.get(p.id) || 0) > 0 && p.id !== lastBowlerId);
+      const phaseMatch = avail.filter((p) => bowlPlan[p.id]?.[phase]);
+      const pool = phaseMatch.length ? phaseMatch : avail.length ? avail : bowlingXI.filter((p) => (oversLeft.get(p.id) || 0) > 0);
+      if (pool.length) {
+        const chosen = pool.sort((a, b) => (oversLeft.get(b.id) || 0) - (oversLeft.get(a.id) || 0) || b.bowl - a.bowl)[0];
+        oversLeft.set(chosen.id, (oversLeft.get(chosen.id) || 1) - 1);
+        lastBowlerId = chosen.id;
+        return chosen;
+      }
+    }
+    const chosen = defaultAttack[overIdx % defaultAttack.length];
+    lastBowlerId = chosen.id;
+    return chosen;
   }
 
   const pitchRun = stadium?.runMult ?? 1.0;
   const pitchWk = stadium?.wkMult ?? 1.0;
 
   const batLine = new Map(battingXI.map((p) => [p.id, { name: p.name, runs: 0, balls: 0, fours: 0, sixes: 0, out: false }]));
-  const bowlLine = new Map([...new Set(attack)].map((p) => [p.id, { name: p.name, balls: 0, runs: 0, wk: 0 }]));
+  const bowlLine = new Map();
+  const ensureBowlLine = (bw) => {
+    if (!bowlLine.has(bw.id)) bowlLine.set(bw.id, { name: bw.name, balls: 0, runs: 0, wk: 0, player: bw });
+    return bowlLine.get(bw.id);
+  };
 
   let runs = 0;
   let w = 0;
@@ -122,23 +143,27 @@ function simulateInnings(battingXI, bowlingXI, target = null, stadium = null, ba
   let striker = 0;
   let nonStriker = 1;
   let nextIdx = 2;
+  let curBowler = pickBowlerForOver(0);
 
   battingXI.forEach((p) => { p.stats.matches += 1; });
 
   while (balls < 120 && w < 10 && !(target && runs >= target)) {
+    const overIdx = Math.floor(balls / 6);
+    if (balls > 0 && balls % 6 === 0) curBowler = pickBowlerForOver(overIdx);
+
     const batter = battingXI[striker] || battingXI[0];
-    const bowler = attack[Math.floor(balls / 6) % attack.length];
+    const bowler = curBowler;
     const batSkill = (batter.bat || batter.rating) + (impactPlayer ? 1.5 : 0);
     const bowlSkill = bowler.bowl || bowler.rating;
     const edge = (batSkill - bowlSkill) / 100;
-    const pm = phaseMods(batTactics, Math.floor(balls / 6));
+    const pm = phaseMods(batTactics, overIdx);
 
     balls += 1;
     batter.stats.balls += 1;
     const bl = batLine.get(batter.id);
     bl.balls += 1;
 
-    const bwl = bowlLine.get(bowler.id);
+    const bwl = ensureBowlLine(bowler);
     bwl.balls += 1;
     bowler.stats.ballsBowled += 1;
 
@@ -181,9 +206,8 @@ function simulateInnings(battingXI, bowlingXI, target = null, stadium = null, ba
     else if (bl.runs >= 50) p.stats.fifties += 1;
     addCareerFromMatch(p, bl.runs, bl.balls, bl.fours, bl.sixes, 0, 0, 0);
   });
-  attack.forEach((bw) => {});
-  [...new Set(attack)].forEach((bw) => {
-    const bwl = bowlLine.get(bw.id);
+  [...bowlLine.values()].forEach((bwl) => {
+    const bw = bwl.player;
     if (!bw.career) bw.career = emptyStats();
     bw.career.wickets += bwl.wk;
     bw.career.ballsBowled += bwl.balls;
@@ -196,7 +220,7 @@ function simulateInnings(battingXI, bowlingXI, target = null, stadium = null, ba
     sr: b.balls > 0 ? fix((b.runs * 100) / b.balls) : 0,
     status: b.out ? 'out' : b.balls > 0 ? 'not out' : 'dnb',
   }));
-  const fullBowl = [...bowlLine.values()].map((bw) => ({
+  const fullBowl = [...bowlLine.values()].map(({ player, ...bw }) => ({
     ...bw,
     overs: `${Math.floor(bw.balls / 6)}.${bw.balls % 6}`,
     econ: bw.balls > 0 ? fix((bw.runs * 6) / bw.balls) : 0,
