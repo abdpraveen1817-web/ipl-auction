@@ -62,6 +62,7 @@ export function serializeState(state) {
           games: state.season.games,
           i: state.season.i,
           log: state.season.log,
+          cards: state.season.cards || [],
           champId: state.season.champId,
           q: state.season.q,
           seed: state.season.seed,

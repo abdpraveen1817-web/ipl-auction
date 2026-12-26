@@ -71,6 +71,8 @@ let lobbyMsg = '';
 let selectedTeamId = 'CSK';
 let totalLotsAtStart = 0;
 let nextLotTimeout = null;
+let auctionPaused = false;
+let openScorecardId = null;
 
 let state = {
   screen: 'home',
@@ -449,89 +451,121 @@ function renderAuction() {
 
   const lot = state.lot;
   if (!lot) {
-    return `${renderNav()}<div class="card" style="text-align:center"><h2>Preparing next lot…</h2></div>`;
+    return `${renderNav()}${banner}<div class="card" style="text-align:center"><h2>Preparing next lot…</h2></div>`;
   }
   const p = lot.p;
   const lead = lot.leadId ? getTeam(lot.leadId) : null;
   const ask = nextAskPrice(lot);
   const tr = getTier(p.rating);
-  const canBid = lot.leadId !== me.id && maxSpendable(me) >= ask && canFitPlayer(me, p);
-  const pct = Math.max(0, Math.min(100, (lot.left / (state.settings.timer || 10)) * 100));
+  const canBid = !auctionPaused && lot.leadId !== me.id && maxSpendable(me) >= ask && canFitPlayer(me, p);
+  const maxT = state.settings.timer || 10;
+  const litSegs = Math.max(0, Math.min(12, Math.round((lot.left / maxT) * 12)));
+  const segCls = lot.left <= 2 ? 'low' : lot.left <= 4 ? 'warn' : '';
+  const lotNum = totalLotsAtStart > 0 ? totalLotsAtStart - state.pool.length : 1;
+
+  const teamRail = state.teams
+    .map((t) => {
+      const isMe = t.id === me.id;
+      const isLead = t.id === lot.leadId;
+      return `<div class="rail-row ${isMe ? 'is-me' : ''} ${isLead ? 'is-lead' : ''}">
+        <div class="rail-left">
+          ${crestSVG(t, 28)}
+          <div style="min-width:0">
+            <div class="rail-name">${esc(t.name.replace('Royal Challengers ', 'RC ').replace('Lucknow ', 'LSG ').replace('Kolkata ', 'KKR '))}</div>
+            <div class="rail-sub ${isLead ? 'lead-txt' : ''}">${isLead ? 'Leading bid' : `${t.squad.length} bought · RTM ${t.rtm}`}</div>
+          </div>
+        </div>
+        <div class="rail-purse">${cr(t.purse)}</div>
+      </div>`;
+    })
+    .join('');
+
+  const bidFeed = (lot.bidHistory || []).map((b, i) => {
+    const bt = getTeam(b.teamId);
+    return `<div class="feed-item ${i === 0 ? 'top' : ''}"><span><strong>${esc(bt?.city || b.teamId)}</strong> bid</span><span class="feed-price">${cr(b.bid)}</span></div>`;
+  }).join('');
+
+  const soldFeed = state.soldLog.slice(0, 12).map((e) =>
+    e.type === 'unsold'
+      ? `<div class="feed-item unsold"><span>${esc(e.player)} — Unsold</span><span class="muted">${e.rating}</span></div>`
+      : `<div class="feed-item ${e.type}"><span>${e.type === 'rtm' ? 'RTM · ' : ''}${esc(e.player)} → ${esc(e.teamId)}</span><span class="feed-price">${cr(e.price)}</span></div>`
+  ).join('');
 
   return `
     ${renderNav()}
     ${banner}
-    <div class="kpi-strip">
-      <div class="kpi"><div class="label">${esc(me.short)} Purse</div><div class="val gold">${cr(me.purse)}</div></div>
-      <div class="kpi"><div class="label">Squad</div><div class="val">${me.squad.length} / ${MAX_SQUAD}</div></div>
-      <div class="kpi"><div class="label">Overseas</div><div class="val">${me.squad.filter((x) => x.overseas).length} / ${MAX_OVERSEAS}</div></div>
-      <div class="kpi"><div class="label">RTM Left</div><div class="val">${me.rtm}</div></div>
-      <div class="kpi"><div class="label">Lots Remaining</div><div class="val">${state.pool.length}</div></div>
-    </div>
-
-    <div class="grid-2" style="grid-template-columns:minmax(0,2fr) minmax(260px,1fr)">
-      <div class="stage">
-        ${totalLotsAtStart > 0 ? `<div class="between" style="font-size:12px"><span class="muted">LOT <strong>${totalLotsAtStart - state.pool.length}</strong> / ${totalLotsAtStart}</span><span class="muted">${esc(lot.setLabel)}</span></div><div class="set-progress"><div style="width:${Math.min(100, ((totalLotsAtStart - state.pool.length) / totalLotsAtStart) * 100)}%"></div></div>` : ''}
-        <div class="row" style="justify-content:center;gap:6px">
-          <span class="pill ${tr.cls}">${tr.label} · ${p.rating}</span>
-          <span class="pill ${p.capped ? 'tier-star' : 'tier-good'}">${p.capped ? 'Capped' : 'Uncapped'}</span>
-          <span class="pill tier-star">${p.role}</span>
-          ${p.overseas ? '<span class="pill tier-world">Overseas ✈️</span>' : '<span class="pill tier-good">India</span>'}
-          ${p.team ? `<span class="pill tier-rising">Ex-${esc(p.team)}</span>` : ''}
-        </div>
-        <h1 style="margin-top:8px">${esc(p.name)}</h1>
-        <div class="muted">${esc(p.country)} · Age ${p.age} · Base ${cr(basePrice(p))}</div>
-
-        <div class="attr-grid">
-          <div class="attr"><div class="ak">BAT</div><div class="av">${p.bat}</div></div>
-          <div class="attr"><div class="ak">BOWL</div><div class="av">${p.bowl}</div></div>
-          <div class="attr"><div class="ak">FIELD</div><div class="av">${p.field}</div></div>
-          <div class="attr"><div class="ak">FORM</div><div class="av">${p.form}</div></div>
-          <div class="attr"><div class="ak">EXP</div><div class="av">${p.exp}</div></div>
-        </div>
-
-        <div class="stage-price">${cr(lead ? lot.bid : basePrice(p))}</div>
-        <div style="min-height:36px">${lead ? teamBadge(lead, 32) + ` <span class="muted">leading bid</span>` : `<span class="muted">Opening at base price</span>`}</div>
-
-        <div class="bid-war" aria-label="Recent bids on this player">
-          ${(lot.bidHistory || []).map((b, i) => `<span class="bid-chip ${i === 0 ? 'latest' : ''}">${esc(b.teamId)} ${cr(b.bid)}</span>`).join('')}
-        </div>
-
-        <div class="timer-bar" aria-label="Bid countdown timer">
-          <div class="timer-fill ${lot.left <= 3 ? 'low' : ''}" style="width:${pct}%"></div>
-        </div>
-        <div class="muted mono" style="margin-bottom:12px">Closing in <strong>${lot.left}s</strong></div>
-
-        <div class="row" style="justify-content:center">
-          <button class="btn-gold btn-lg" data-act="bid" ${canBid ? '' : 'disabled'}>Bid ${cr(ask)}</button>
-          <button class="btn-ghost" data-act="pass">Pass Lot</button>
-          <button class="btn-green" data-act="quick-finish">Auto-Finish Auction</button>
-        </div>
-        <div class="muted" style="margin-top:8px;font-size:11.5px">Shortcuts: <span class="kbd">Space</span> Bid · <span class="kbd">P</span> Pass · <span class="kbd">M</span> Sound</div>
-        ${!canBid && lot.leadId !== me.id ? `<div class="muted" style="margin-top:6px">Max spendable (keeping reserve for 18 players): ${cr(maxSpendable(me))}</div>` : ''}
-      </div>
-
-      <div class="card" style="margin:0">
-        <h3>Recent Activity</h3>
-        <div class="log-list">
-          ${state.soldLog.length
-            ? state.soldLog.slice(0, 14).map((e) =>
-                e.type === 'unsold'
-                  ? `<div class="log-item">❌ <strong>${esc(e.player)}</strong> (${e.role}, ${e.rating}) — Unsold</div>`
-                  : `<div class="log-item">${e.type === 'rtm' ? '🟣 RTM' : '✅ SOLD'} <strong>${esc(e.player)}</strong> → ${esc(e.teamId)} (${cr(e.price)})</div>`
-              ).join('')
-            : '<div class="muted">Bids will appear here as lots close.</div>'}
-        </div>
-      </div>
-    </div>
-
-    <div class="card" style="margin-top:14px">
-      <h3>All Franchise Purses</h3>
+    <div class="auc-status">
       <div class="row">
-        ${state.teams
-          .map((t) => `<span class="pill ${t.id === me.id ? 'tier-elite' : 'tier-rising'}">${esc(t.id)}: ${cr(t.purse)} (${t.squad.length})</span>`)
-          .join('')}
+        <span class="pill tier-elite">${esc(lot.setLabel)}</span>
+        <span class="muted">${totalLotsAtStart > 0 ? `Lot <strong>${lotNum}</strong> of ${totalLotsAtStart}` : `${state.pool.length} left`}</span>
+        ${state.room?.code ? `<span class="pill tier-world">Room ${esc(state.room.code)}</span>` : ''}
       </div>
+      <div class="row">
+        <span>Your purse <strong class="mono" style="color:var(--gold)">${cr(me.purse)}</strong></span>
+        <button class="btn-sm ${auctionPaused ? 'btn-amber' : 'btn-ghost'}" data-act="toggle-pause">${auctionPaused ? '▶ Resume' : '⏸ Pause'}</button>
+        <button class="btn-sm btn-green" data-act="quick-finish">Auto-Finish</button>
+      </div>
+    </div>
+    ${totalLotsAtStart > 0 ? `<div class="set-progress" style="margin-bottom:12px"><div style="width:${Math.min(100, (lotNum / totalLotsAtStart) * 100)}%"></div></div>` : ''}
+
+    <div class="auc-grid">
+      <aside class="auc-panel">
+        <div class="auc-panel-title">Teams (${state.teams.length})</div>
+        <div class="team-rail">${teamRail}</div>
+      </aside>
+
+      <section class="auc-center">
+        <div class="player-card">
+          <div class="row" style="gap:6px">
+            <span class="pill tier-elite">${p.role === 'BAT' ? 'Batter' : p.role === 'BOWL' ? 'Bowler' : p.role === 'AR' ? 'All-Rounder' : 'Wicketkeeper'}</span>
+            <span class="pill ${p.capped ? 'tier-star' : 'tier-good'}">${p.capped ? 'Capped' : 'Uncapped'}</span>
+            <span class="pill ${tr.cls}">${tr.label} · Rating ${p.rating}</span>
+            ${p.overseas ? '<span class="pill tier-world">Overseas</span>' : '<span class="pill tier-rising">India</span>'}
+            ${p.team ? `<span class="pill tier-rising">Ex-${esc(p.team)}</span>` : ''}
+          </div>
+          <div class="player-name">${esc(p.name)}</div>
+          <div class="muted">${esc(p.country)} · Age ${p.age} · Base <strong style="color:var(--cream)">${cr(basePrice(p))}</strong></div>
+          <div class="attr-row">
+            <div class="attr-box"><div class="ak">BAT</div><div class="av">${p.bat}</div></div>
+            <div class="attr-box"><div class="ak">BOWL</div><div class="av">${p.bowl}</div></div>
+            <div class="attr-box"><div class="ak">FIELD</div><div class="av">${p.field}</div></div>
+            <div class="attr-box"><div class="ak">FORM</div><div class="av">${p.form}</div></div>
+            <div class="attr-box"><div class="ak">EXP</div><div class="av">${p.exp}</div></div>
+          </div>
+        </div>
+
+        <div class="bid-split">
+          <div class="bid-box">
+            <div class="bid-kicker">Current Bid</div>
+            <div class="bid-big gold">${cr(lead ? lot.bid : basePrice(p))}</div>
+            <div class="muted">${lead ? `${teamBadge(lead, 22)} <strong style="color:var(--cream)">${esc(lead.city)}</strong> leads` : 'Opening at the base price'}</div>
+          </div>
+          <div class="bid-box">
+            <div class="bid-kicker">${auctionPaused ? 'Paused' : 'Time Left'}</div>
+            <div class="bid-big">${lot.left}s</div>
+            <div class="seg-bar" aria-label="Countdown progress">
+              ${Array.from({ length: 12 }, (_, i) => `<span class="seg ${i < litSegs ? 'on ' + segCls : ''}"></span>`).join('')}
+            </div>
+          </div>
+        </div>
+
+        <button class="paddle-btn" data-act="bid" ${canBid ? '' : 'disabled'}>
+          Raise Your Paddle · ${cr(ask)}
+        </button>
+        <div class="between">
+          <span class="muted" style="font-size:12px">Every bid resets the clock to ${maxT} seconds. Shortcuts: <span class="kbd">Space</span> Bid · <span class="kbd">P</span> Pass</span>
+          <button class="btn-ghost btn-sm" data-act="pass">Pass Lot</button>
+        </div>
+        ${!canBid && !auctionPaused && lot.leadId !== me.id ? `<div class="muted" style="font-size:12px">Max spendable (keeping reserve for 18 players): ${cr(maxSpendable(me))}</div>` : ''}
+      </section>
+
+      <aside class="auc-panel">
+        <div class="auc-panel-title">Feed</div>
+        <div class="feed-list">
+          ${bidFeed}
+          ${soldFeed || (!bidFeed ? '<div class="muted">Waiting for the opening bid…</div>' : '')}
+        </div>
+      </aside>
     </div>`;
 }
 
@@ -703,6 +737,50 @@ function renderLeaderTable(title, list, valFn, suffix = '') {
     </div>`;
 }
 
+function renderScorecardModal(card) {
+  if (!card) return '';
+  const innBlock = (inn, bowlingTeamName) => `
+    <div style="margin-top:14px">
+      <div class="between" style="margin-bottom:6px">
+        <h3>${esc(inn.name)} — ${esc(inn.score)} (${esc(inn.overs)} ov)</h3>
+      </div>
+      <div class="table-wrapper" style="max-block-size:none">
+        <table>
+          <caption>Batting</caption>
+          <thead><tr><th>Batter</th><th>Status</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead>
+          <tbody>
+            ${(inn.fullBat || []).map((b) => `<tr><th>${esc(b.name)}</th><td class="muted">${esc(b.status)}</td><td class="mono"><strong>${b.runs}</strong></td><td class="mono">${b.balls}</td><td class="mono">${b.fours}</td><td class="mono">${b.sixes}</td><td class="mono">${b.sr}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Full batting card unavailable for legacy save.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+      <div class="table-wrapper" style="max-block-size:none;margin-top:8px">
+        <table>
+          <caption>${esc(bowlingTeamName)} Bowling</caption>
+          <thead><tr><th>Bowler</th><th>O</th><th>R</th><th>W</th><th>ECON</th></tr></thead>
+          <tbody>
+            ${(inn.fullBowl || []).map((bw) => `<tr><th>${esc(bw.name)}</th><td class="mono">${esc(bw.overs)}</td><td class="mono">${bw.runs}</td><td class="mono"><strong>${bw.wk}</strong></td><td class="mono">${bw.econ}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Full bowling card unavailable.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+
+  return `
+    <div class="modal-backdrop" data-act="close-card">
+      <div class="modal-card" onclick="event.stopPropagation()">
+        <div class="between">
+          <div>
+            <span class="pill ${card.isPlayoff ? 'tier-elite' : 'tier-star'}">${esc(card.label)}</span>
+            <h2 style="margin-top:4px">${esc(card.teamA.id)} vs ${esc(card.teamB.id)}</h2>
+            <div class="muted"><strong>${esc(card.winName)}</strong> won by ${esc(card.margin)} ${card.potm ? `· POTM: <strong style="color:var(--gold)">${esc(card.potm.name)} (${esc(card.potm.line)})</strong>` : ''}</div>
+          </div>
+          <button class="btn-gold btn-sm" data-act="close-card">Close ✕</button>
+        </div>
+        ${innBlock(card.teamA, card.teamB.id)}
+        ${innBlock(card.teamB, card.teamA.id)}
+      </div>
+    </div>`;
+}
+
 function renderSeason() {
   const s = state.season;
   if (!s) return renderHome();
@@ -741,7 +819,7 @@ function renderSeason() {
       ${card
         ? `<div class="score-hero" style="margin-top:12px">
             <div>${teamBadge(getTeam(card.teamA.id), 36)}<div class="score-big">${esc(card.teamA.score)} <span class="muted" style="font-size:1rem">(${esc(card.teamA.overs)})</span></div><div class="muted">${card.teamA.topBat.map((b) => `${esc(b.name)} ${b.runs}(${b.balls})`).join(' · ')}</div></div>
-            <div><span class="pill ${card.isPlayoff ? 'tier-elite' : 'tier-star'}">${esc(card.label)}</span><div style="margin-top:6px;font-weight:700">${esc(card.winId)} won<br><span class="muted">by ${esc(card.margin)}</span></div></div>
+            <div><span class="pill ${card.isPlayoff ? 'tier-elite' : 'tier-star'}">${esc(card.label)}</span><div style="margin-top:6px;font-weight:700">${esc(card.winId)} won<br><span class="muted">by ${esc(card.margin)}</span></div>${card.potm ? `<div class="muted" style="font-size:11.5px;margin-top:4px">POTM: <strong style="color:var(--gold)">${esc(card.potm.name)}</strong></div>` : ''}<button class="btn-gold btn-sm" style="margin-top:8px" data-open-card="${esc(card.id || '')}">Full Scorecard</button></div>
             <div>${teamBadge(getTeam(card.teamB.id), 36)}<div class="score-big">${esc(card.teamB.score)} <span class="muted" style="font-size:1rem">(${esc(card.teamB.overs)})</span></div><div class="muted">${card.teamB.topBat.map((b) => `${esc(b.name)} ${b.runs}(${b.balls})`).join(' · ')}</div></div>
           </div>`
         : '<div class="alert alert-warn">Click <strong>Next Match</strong> or <strong>Autoplay</strong> to kick off the season!</div>'}
@@ -774,9 +852,11 @@ function renderSeason() {
       </div>
 
       <div class="card" style="margin:0">
-        <h3>Match Feed</h3>
+        <h3>Match Feed (Click for Scorecard)</h3>
         <div class="log-list">
-          ${s.log.length ? s.log.slice(0, 12).map((l) => `<div class="log-item">${esc(l)}</div>`).join('') : '<div class="muted">No matches played yet.</div>'}
+          ${(s.cards || []).length
+            ? s.cards.map((c) => `<button class="log-btn" data-open-card="${esc(c.id)}"><span><strong>${esc(c.label)}:</strong> ${esc(c.teamA.id)} ${esc(c.teamA.score)} vs ${esc(c.teamB.id)} ${esc(c.teamB.score)}</span><span style="color:var(--gold);white-space:nowrap">${esc(c.winId)} won ›</span></button>`).join('')
+            : s.log.length ? s.log.slice(0, 12).map((l) => `<div class="log-item">${esc(l)}</div>`).join('') : '<div class="muted">No matches played yet.</div>'}
         </div>
       </div>
     </div>
@@ -788,7 +868,8 @@ function renderSeason() {
       ${champ ? renderLeaderTable('🌟 Emerging Player', emerging, (p) => p.mvp) : ''}
       ${champ ? renderLeaderTable('⚡ Best Strike Rate (60+ balls)', bestSR, (p) => p.sr, '') : ''}
       ${champ ? renderLeaderTable('💥 Most Sixes', sixes, (p) => p.stats.sixes) : ''}
-    </div>`;
+    </div>
+    ${openScorecardId ? renderScorecardModal((s.cards || []).find((c) => c.id === openScorecardId) || s.lastCard) : ''}`;
 }
 
 function render() {
@@ -809,7 +890,7 @@ function render() {
 function startAuctionTimer() {
   if (auctionTimer) clearInterval(auctionTimer);
   auctionTimer = setInterval(() => {
-    if (state.screen !== 'auction' || !state.lot || state.rtmPending) return;
+    if (auctionPaused || state.screen !== 'auction' || !state.lot || state.rtmPending) return;
     if (Math.random() < 0.58 && stepAiBid(state)) {
       sfxBid();
       render();
@@ -926,8 +1007,14 @@ function parseFbInput() {
 
 // Event Delegation
 document.addEventListener('click', async (e) => {
-  const btn = e.target.closest('[data-act], [data-pick-team], [data-buy-unsold], [data-squad-team], [data-toggle-xi]');
+  const btn = e.target.closest('[data-act], [data-pick-team], [data-buy-unsold], [data-squad-team], [data-toggle-xi], [data-open-card]');
   if (!btn || btn.disabled) return;
+
+  if (btn.dataset.openCard !== undefined) {
+    openScorecardId = btn.dataset.openCard || state.season?.lastCard?.id || null;
+    render();
+    return;
+  }
 
   if (btn.dataset.pickTeam) {
     selectedTeamId = btn.dataset.pickTeam;
@@ -982,6 +1069,8 @@ document.addEventListener('click', async (e) => {
     }
   }
   else if (act === 'toggle-mute') { toggleMute(); render(); }
+  else if (act === 'toggle-pause') { auctionPaused = !auctionPaused; render(); }
+  else if (act === 'close-card') { openScorecardId = null; render(); }
   else if (act === 'confirm-retain') {
     applyRetentions(state, [...retentionPicked]);
     totalLotsAtStart = state.pool.length;
@@ -1185,6 +1274,7 @@ document.addEventListener('change', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if (e.key === 'Escape' && openScorecardId) { openScorecardId = null; render(); return; }
   if (e.key === 'm' || e.key === 'M') { toggleMute(); render(); return; }
   if (state.screen === 'auction' && state.lot && !state.rtmPending) {
     if (e.code === 'Space') {

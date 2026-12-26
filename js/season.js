@@ -52,6 +52,7 @@ export function initSeason(state, format = '9') {
     games: shuffle(games),
     i: 0,
     log: [],
+    cards: [],
     champId: null,
     q: [],
     seed: [],
@@ -142,10 +143,20 @@ function simulateInnings(battingXI, bowlingXI, target = null) {
   });
 
   const oversStr = `${Math.floor(balls / 6)}.${balls % 6}`;
-  const topBat = [...batLine.values()].sort((a, b) => b.runs - a.runs).slice(0, 3);
-  const topBowl = [...bowlLine.values()].sort((a, b) => b.wk - a.wk || a.runs - b.runs).slice(0, 3);
+  const fullBat = [...batLine.values()].map((b) => ({
+    ...b,
+    sr: b.balls > 0 ? fix((b.runs * 100) / b.balls) : 0,
+    status: b.out ? 'out' : b.balls > 0 ? 'not out' : 'dnb',
+  }));
+  const fullBowl = [...bowlLine.values()].map((bw) => ({
+    ...bw,
+    overs: `${Math.floor(bw.balls / 6)}.${bw.balls % 6}`,
+    econ: bw.balls > 0 ? fix((bw.runs * 6) / bw.balls) : 0,
+  }));
+  const topBat = [...fullBat].sort((a, b) => b.runs - a.runs).slice(0, 3);
+  const topBowl = [...fullBowl].sort((a, b) => b.wk - a.wk || a.runs - b.runs).slice(0, 3);
 
-  return { runs, w, balls, oversStr, topBat, topBowl };
+  return { runs, w, balls, oversStr, topBat, topBowl, fullBat, fullBowl };
 }
 
 export function playNextMatch(state) {
@@ -203,16 +214,41 @@ export function playNextMatch(state) {
       ? `${inn1.runs - inn2.runs} runs`
       : `${10 - inn2.w} wickets`;
 
+  // Pick Player of the Match from highest impact across both innings
+  const potmCandidates = [
+    ...inn1.fullBat.map((b) => ({ name: b.name, teamId: teamA.id, score: b.runs + b.sixes * 2, line: `${b.runs}(${b.balls})` })),
+    ...inn2.fullBat.map((b) => ({ name: b.name, teamId: teamB.id, score: b.runs + b.sixes * 2, line: `${b.runs}(${b.balls})` })),
+    ...inn1.fullBowl.map((bw) => ({ name: bw.name, teamId: teamB.id, score: bw.wk * 26 - bw.runs * 0.2, line: `${bw.wk}/${bw.runs}` })),
+    ...inn2.fullBowl.map((bw) => ({ name: bw.name, teamId: teamA.id, score: bw.wk * 26 - bw.runs * 0.2, line: `${bw.wk}/${bw.runs}` })),
+  ];
+  potmCandidates.sort((a, b) => b.score - a.score);
+  const potm = potmCandidates[0] || null;
+
   const card = {
+    id: `m_${s.i + 1}`,
+    matchNo: s.i + 1,
     label,
     isPlayoff: !isLeague,
-    teamA: { id: teamA.id, name: teamA.name, score: `${inn1.runs}/${inn1.w}`, overs: inn1.oversStr, topBat: inn1.topBat, topBowl: inn1.topBowl },
-    teamB: { id: teamB.id, name: teamB.name, score: `${inn2.runs}/${inn2.w}`, overs: inn2.oversStr, topBat: inn2.topBat, topBowl: inn2.topBowl },
+    teamA: {
+      id: teamA.id, name: teamA.name,
+      score: `${inn1.runs}/${inn1.w}`, overs: inn1.oversStr,
+      topBat: inn1.topBat, topBowl: inn1.topBowl,
+      fullBat: inn1.fullBat, fullBowl: inn1.fullBowl,
+    },
+    teamB: {
+      id: teamB.id, name: teamB.name,
+      score: `${inn2.runs}/${inn2.w}`, overs: inn2.oversStr,
+      topBat: inn2.topBat, topBowl: inn2.topBowl,
+      fullBat: inn2.fullBat, fullBowl: inn2.fullBowl,
+    },
     winId: winTeam.id,
     winName: winTeam.name,
     margin,
+    potm,
   };
   s.lastCard = card;
+  s.cards = s.cards || [];
+  s.cards.unshift(card);
   s.log.unshift(`${label}: ${teamA.id} ${inn1.runs}/${inn1.w} (${inn1.oversStr}) vs ${teamB.id} ${inn2.runs}/${inn2.w} (${inn2.oversStr}) — ${winTeam.name} won by ${margin}`);
   s.i += 1;
   return card;
