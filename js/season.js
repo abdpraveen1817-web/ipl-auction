@@ -1,0 +1,232 @@
+import { fix, resetPlayerStats, shuffle } from './utils.js';
+
+export function buildAutoXI(team) {
+  const sorted = [...team.squad].sort((a, b) => b.rating - a.rating);
+  const xi = [];
+  const add = (p) => {
+    if (!p || xi.length >= 11 || xi.some((x) => x.id === p.id)) return;
+    if (p.overseas && xi.filter((x) => x.overseas).length >= 4) return;
+    xi.push(p);
+  };
+  // 1 WK, at least 5 bowling options (BOWL/AR), then best remaining
+  add(sorted.find((p) => p.role === 'WK'));
+  sorted.filter((p) => p.role === 'BOWL' || p.role === 'AR').slice(0, 5).forEach(add);
+  sorted.filter((p) => p.role === 'BAT' || p.role === 'WK').forEach(add);
+  sorted.forEach(add);
+  const order = { BAT: 0, WK: 1, AR: 2, BOWL: 3 };
+  xi.sort((a, b) => order[a.role] - order[b.role] || b.rating - a.rating);
+  team.xiIds = xi.map((p) => p.id);
+  const impact = sorted.find((p) => !team.xiIds.includes(p.id) && (!p.overseas || xi.filter((x) => x.overseas).length < 4));
+  team.impactId = impact?.id || null;
+  return xi;
+}
+
+export function getTeamXI(team) {
+  if (!team.xiIds || team.xiIds.length < 11) return buildAutoXI(team);
+  const xi = team.xiIds.map((id) => team.squad.find((p) => p.id === id)).filter(Boolean);
+  return xi.length === 11 ? xi : buildAutoXI(team);
+}
+
+export function initSeason(state, format = '9') {
+  state.teams.forEach((t) => {
+    t.P = 0; t.W = 0; t.L = 0; t.pts = 0;
+    t.rf = 0; t.of = 0; t.ra = 0; t.oa = 0;
+    t.squad.forEach(resetPlayerStats);
+    buildAutoXI(t);
+  });
+
+  // 9-match single round robin (45 matches) OR 14-match classic IPL league (70 matches)
+  const games = [];
+  const ids = state.teams.map((t) => t.id);
+  for (let i = 0; i < ids.length; i++) {
+    for (let j = i + 1; j < ids.length; j++) {
+      games.push([ids[i], ids[j]]);
+    }
+  }
+  if (format === '14') {
+    // Add 5 extra matches per team (each team pairs with its group neighbors)
+    const extra = shuffle(games).slice(0, 25);
+    games.push(...extra);
+  }
+  state.season = {
+    games: shuffle(games),
+    i: 0,
+    log: [],
+    champId: null,
+    q: [],
+    seed: [],
+    lastCard: null,
+    format,
+  };
+  state.screen = 'season';
+}
+
+export function teamNRR(t) {
+  if (!t.of || !t.oa) return 0;
+  return t.rf / t.of - t.ra / t.oa;
+}
+
+export function getPointsTable(teams) {
+  return [...teams].sort((a, b) => b.pts - a.pts || teamNRR(b) - teamNRR(a));
+}
+
+function simulateInnings(battingXI, bowlingXI, target = null) {
+  let attack = bowlingXI.filter((p) => p.role === 'BOWL' || p.role === 'AR').sort((a, b) => b.bowl - a.bowl).slice(0, 5);
+  if (attack.length < 5) attack = bowlingXI.slice(-5);
+
+  const batLine = new Map(battingXI.map((p) => [p.id, { name: p.name, runs: 0, balls: 0, fours: 0, sixes: 0, out: false }]));
+  const bowlLine = new Map(attack.map((p) => [p.id, { name: p.name, balls: 0, runs: 0, wk: 0 }]));
+
+  let runs = 0;
+  let w = 0;
+  let balls = 0;
+  let striker = 0;
+  let nonStriker = 1;
+  let nextIdx = 2;
+
+  battingXI.forEach((p) => { p.stats.matches += 1; });
+
+  while (balls < 120 && w < 10 && !(target && runs >= target)) {
+    const batter = battingXI[striker] || battingXI[0];
+    const bowler = attack[Math.floor(balls / 6) % attack.length];
+    const batSkill = batter.bat || batter.rating;
+    const bowlSkill = bowler.bowl || bowler.rating;
+    const edge = (batSkill - bowlSkill) / 100;
+
+    balls += 1;
+    batter.stats.balls += 1;
+    const bl = batLine.get(batter.id);
+    bl.balls += 1;
+
+    const bwl = bowlLine.get(bowler.id);
+    bwl.balls += 1;
+    bowler.stats.ballsBowled += 1;
+
+    const wicketProb = Math.max(0.022, (batter.role === 'BOWL' ? 0.088 : 0.05) - edge * 0.11);
+    if (Math.random() < wicketProb) {
+      w += 1;
+      bl.out = true;
+      bwl.wk += 1;
+      bowler.stats.wickets += 1;
+      if (nextIdx < battingXI.length) {
+        striker = nextIdx;
+        nextIdx += 1;
+      } else {
+        break;
+      }
+    } else {
+      const r = Math.random() - edge * 0.28;
+      const val = r < 0.062 ? 6 : r < 0.185 ? 4 : r < 0.205 ? 3 : r < 0.29 ? 2 : r < 0.67 ? 1 : 0;
+      runs += val;
+      batter.stats.runs += val;
+      bl.runs += val;
+      bwl.runs += val;
+      bowler.stats.runsConceded += val;
+      if (val === 6) { batter.stats.sixes += 1; bl.sixes += 1; }
+      if (val === 4) { batter.stats.fours += 1; bl.fours += 1; }
+      if (val % 2 === 1) {
+        [striker, nonStriker] = [nonStriker, striker];
+      }
+    }
+    if (balls % 6 === 0) {
+      [striker, nonStriker] = [nonStriker, striker];
+    }
+  }
+
+  // Update HS / 50s / 100s
+  battingXI.forEach((p) => {
+    const bl = batLine.get(p.id);
+    if (bl.runs > p.stats.hs) p.stats.hs = bl.runs;
+    if (bl.runs >= 100) p.stats.hundreds += 1;
+    else if (bl.runs >= 50) p.stats.fifties += 1;
+  });
+
+  const oversStr = `${Math.floor(balls / 6)}.${balls % 6}`;
+  const topBat = [...batLine.values()].sort((a, b) => b.runs - a.runs).slice(0, 3);
+  const topBowl = [...bowlLine.values()].sort((a, b) => b.wk - a.wk || a.runs - b.runs).slice(0, 3);
+
+  return { runs, w, balls, oversStr, topBat, topBowl };
+}
+
+export function playNextMatch(state) {
+  const s = state.season;
+  if (!s || s.champId) return null;
+
+  const isLeague = s.i < s.games.length;
+  let idA, idB, label;
+  if (isLeague) {
+    [idA, idB] = s.games[s.i];
+    label = `Match ${s.i + 1}`;
+  } else {
+    const k = s.i - s.games.length;
+    if (k === 0) s.seed = getPointsTable(state.teams).slice(0, 4).map((t) => t.id);
+    const d = s.seed;
+    const matchups = [
+      [d[0], d[1]],
+      [d[2], d[3]],
+      [s.q[0]?.loseId, s.q[1]?.winId],
+      [s.q[0]?.winId, s.q[2]?.winId],
+    ];
+    [idA, idB] = matchups[k];
+    label = ['Qualifier 1', 'Eliminator', 'Qualifier 2', 'FINAL'][k];
+  }
+
+  let teamA = state.teams.find((t) => t.id === idA);
+  let teamB = state.teams.find((t) => t.id === idB);
+  if (Math.random() < 0.5) [teamA, teamB] = [teamB, teamA];
+
+  const xiA = getTeamXI(teamA);
+  const xiB = getTeamXI(teamB);
+
+  const inn1 = simulateInnings(xiA, xiB);
+  const inn2 = simulateInnings(xiB, xiA, inn1.runs + 1);
+
+  const superOver = inn1.runs === inn2.runs;
+  const winTeam = inn2.runs > inn1.runs ? teamB : inn2.runs < inn1.runs ? teamA : Math.random() < 0.5 ? teamA : teamB;
+  const loseTeam = winTeam.id === teamA.id ? teamB : teamA;
+
+  if (isLeague) {
+    const ov1 = inn1.w === 10 ? 20 : inn1.balls / 6;
+    const ov2 = inn2.w === 10 ? 20 : inn2.balls / 6;
+    teamA.P += 1; teamA.rf += inn1.runs; teamA.of += ov1; teamA.ra += inn2.runs; teamA.oa += ov2;
+    teamB.P += 1; teamB.rf += inn2.runs; teamB.of += ov2; teamB.ra += inn1.runs; teamB.oa += ov1;
+    winTeam.W += 1; winTeam.pts += 2;
+    loseTeam.L += 1;
+  } else {
+    s.q.push({ label, winId: winTeam.id, loseId: loseTeam.id });
+    if (label === 'FINAL') s.champId = winTeam.id;
+  }
+
+  const margin = superOver
+    ? 'Super Over'
+    : winTeam.id === teamA.id
+      ? `${inn1.runs - inn2.runs} runs`
+      : `${10 - inn2.w} wickets`;
+
+  const card = {
+    label,
+    isPlayoff: !isLeague,
+    teamA: { id: teamA.id, name: teamA.name, score: `${inn1.runs}/${inn1.w}`, overs: inn1.oversStr, topBat: inn1.topBat, topBowl: inn1.topBowl },
+    teamB: { id: teamB.id, name: teamB.name, score: `${inn2.runs}/${inn2.w}`, overs: inn2.oversStr, topBat: inn2.topBat, topBowl: inn2.topBowl },
+    winId: winTeam.id,
+    winName: winTeam.name,
+    margin,
+  };
+  s.lastCard = card;
+  s.log.unshift(`${label}: ${teamA.id} ${inn1.runs}/${inn1.w} (${inn1.oversStr}) vs ${teamB.id} ${inn2.runs}/${inn2.w} (${inn2.oversStr}) — ${winTeam.name} won by ${margin}`);
+  s.i += 1;
+  return card;
+}
+
+export function getAllSeasonPlayers(teams) {
+  return teams.flatMap((t) =>
+    t.squad.map((p) => ({
+      ...p,
+      teamId: t.id,
+      teamColor: t.color,
+      mvp: p.stats.runs + p.stats.wickets * 24 + p.stats.sixes * 2 + p.stats.fours * 1,
+      sr: p.stats.balls >= 1 ? fix((p.stats.runs * 100) / p.stats.balls) : 0,
+      econ: p.stats.ballsBowled >= 6 ? fix((p.stats.runsConceded * 6) / p.stats.ballsBowled) : 0,
+    }))
+  );
+}
