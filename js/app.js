@@ -706,6 +706,36 @@ function renderSquads() {
     </div>`;
 }
 
+function renderSquadStrength() {
+  const ranked = state.teams
+    .map((t) => {
+      const xi = getTeamXI(t);
+      let sum = xi.reduce((s, p) => s + p.rating, 0);
+      if (xi.length < 11) sum += (11 - xi.length) * 50;
+      return { t, avg: fix(sum / 11) };
+    })
+    .sort((a, b) => b.avg - a.avg);
+  const me = myTeam();
+  return `
+    <div class="card">
+      <h3>Every Team · Squad Strength</h3>
+      <p class="muted" style="font-size:12px">Average rating of each side's best eleven. Empty slots count as 50.</p>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+        ${ranked
+          .map(({ t, avg }, i) => {
+            const pct = Math.max(8, Math.min(100, ((avg - 45) / 53) * 100));
+            return `<div style="display:grid;grid-template-columns:22px 190px 1fr 44px;gap:10px;align-items:center;padding:8px 10px;border-radius:8px;background:var(--card-2);border:1px solid ${t.id === me?.id ? 'var(--cream)' : 'transparent'}">
+              <strong class="mono muted">${i + 1}</strong>
+              <span class="row" style="gap:7px;flex-wrap:nowrap;min-width:0">${crestSVG(t, 26)}<span style="min-width:0"><strong style="display:block;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.name)}</strong><span class="muted" style="font-size:10.5px">${t.id === me?.id ? 'Your Team' : 'AI Manager'}</span></span></span>
+              <div style="height:8px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden"><div style="height:100%;width:${pct}%;background:${esc(t.color)};border-radius:999px"></div></div>
+              <strong class="mono" style="text-align:right">${avg.toFixed(1)}</strong>
+            </div>`;
+          })
+          .join('')}
+      </div>
+    </div>`;
+}
+
 function renderTrade() {
   const me = myTeam();
   const others = state.teams.filter((t) => t.id !== me.id);
@@ -764,7 +794,8 @@ function renderTrade() {
       ${(state.trades?.history || []).length
         ? `<div class="log-list">${state.trades.history.map((h) => `<div class="log-item">🔁 ${esc(h.summary)}</div>`).join('')}</div>`
         : '<p class="muted">No trades completed yet.</p>'}
-    </div>`;
+    </div>
+    ${renderSquadStrength()}`;
 }
 
 function renderLeaderTable(title, list, valFn, suffix = '') {
@@ -811,7 +842,7 @@ function renderScorecardModal(card) {
 
   return `
     <div class="modal-backdrop" data-act="close-card">
-      <div class="modal-card" onclick="event.stopPropagation()">
+      <div class="modal-card">
         <div class="between">
           <div>
             <span class="pill ${card.isPlayoff ? 'tier-elite' : 'tier-star'}">${esc(card.label)}</span>
@@ -1313,7 +1344,12 @@ document.addEventListener('click', async (e) => {
   }
   else if (act === 'toggle-mute') { toggleMute(); render(); }
   else if (act === 'toggle-pause') { auctionPaused = !auctionPaused; render(); }
-  else if (act === 'close-card') { openScorecardId = null; render(); }
+  else if (act === 'close-card') {
+    // If clicking backdrop, only close when clicking outside modal-card
+    if (btn.classList.contains('modal-backdrop') && e.target !== btn) return;
+    openScorecardId = null;
+    render();
+  }
   else if (act === 'confirm-retain') {
     applyRetentions(state, [...retentionPicked]);
     totalLotsAtStart = state.pool.length;
