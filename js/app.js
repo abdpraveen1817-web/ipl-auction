@@ -32,7 +32,9 @@ import {
 } from './firebase.js';
 import {
   buildAutoXI,
+  buildDefaultBowlingPlan,
   getAllSeasonPlayers,
+  getNextMatchup,
   getPointsTable,
   getTeamXI,
   initSeason,
@@ -76,6 +78,7 @@ let totalLotsAtStart = 0;
 let nextLotTimeout = null;
 let auctionPaused = false;
 let openScorecardId = null;
+let autoRestOfLeague = false;
 
 let state = {
   screen: 'home',
@@ -933,6 +936,115 @@ function renderSeason() {
     ${openScorecardId ? renderScorecardModal((s.cards || []).find((c) => c.id === openScorecardId) || s.lastCard) : ''}`;
 }
 
+function renderPreMatch() {
+  const m = getNextMatchup(state);
+  if (!m) { state.screen = 'season'; return renderSeason(); }
+  const me = myTeam();
+  const xi = getTeamXI(me);
+  const xiIds = xi.map((p) => p.id);
+  const xiSet = new Set(xiIds);
+  const bench = me.squad.filter((p) => !xiSet.has(p.id)).sort((a, b) => b.rating - a.rating);
+  if (!me.tactics) me.tactics = { pp: 'balanced', mid: 'balanced', death: 'attack' };
+  if (!me.bowlPlan || Object.keys(me.bowlPlan).length === 0) buildDefaultBowlingPlan(me);
+  const bowlers = [...xi].filter((p) => p.role === 'BOWL' || p.role === 'AR' || (me.bowlPlan[p.id]?.overs || 0) > 0);
+  const totalOvers = bowlers.reduce((s, p) => s + (me.bowlPlan[p.id]?.overs || 0), 0);
+  const osCount = xi.filter((p) => p.overseas).length;
+  const canConfirm = xi.length === 11 && osCount <= 4;
+
+  const segBtns = (phase, label, range) => `
+    <div style="margin-top:10px">
+      <div class="muted" style="font-size:11px;text-transform:uppercase"><strong>${label}</strong> <span style="opacity:.7">${range}</span></div>
+      <div class="seg-toggle">
+        ${['steady', 'balanced', 'attack'].map((opt) => `<button class="${me.tactics[phase] === opt ? 'active' : ''}" data-tac-phase="${phase}" data-tac-val="${opt}">${opt}</button>`).join('')}
+      </div>
+    </div>`;
+
+  return `
+    ${renderNav()}
+    <div class="pre-banner">
+      ${crestSVG(m.teamA, 54)}
+      <div>
+        <div style="font:700 12px 'Oswald',sans-serif;color:var(--gold);letter-spacing:.08em">${esc(m.label)}</div>
+        <h2 style="margin:2px 0">${esc(m.teamA.name)} v ${esc(m.teamB.name)}</h2>
+        <div class="muted" style="font-size:12.5px">📍 ${esc(m.stadium.name)}: ${esc(m.stadium.pitch)}</div>
+      </div>
+      ${crestSVG(m.teamB, 54)}
+    </div>
+
+    <div style="text-align:center;margin-bottom:14px">
+      <div class="row" style="justify-content:center">
+        <button class="btn-ghost" data-act="pm-auto-xi">AUTO</button>
+        <button class="btn-gold btn-lg" data-act="pm-confirm" ${canConfirm ? '' : 'disabled'}>Confirm Team</button>
+      </div>
+      <button class="btn-ghost btn-sm" style="margin-top:6px;border:none;text-decoration:underline;color:var(--muted)" data-act="pm-auto-league">Auto for the rest of the league</button>
+      ${!canConfirm ? `<div class="alert alert-err" style="max-width:420px;margin:8px auto">Select exactly 11 players (${xi.length}/11) with max 4 overseas (${osCount}/4).</div>` : ''}
+    </div>
+
+    <div class="pre-grid">
+      <div class="card" style="margin:0">
+        <h3>Batting Plan</h3>
+        <p class="muted" style="font-size:12px">Attack: more fours, sixes &amp; wickets. Steady: fewer of both.</p>
+        ${segBtns('pp', 'Powerplay', 'overs 1–6')}
+        ${segBtns('mid', 'Middle Overs', 'overs 7–15')}
+        ${segBtns('death', 'Death', 'overs 16–20')}
+        <label class="field" style="margin-top:14px">Impact Player (from bench)
+          <select id="tac-impact">
+            <option value="">None</option>
+            ${bench.map((p) => `<option value="${p.id}" ${me.impactId === p.id ? 'selected' : ''}>${esc(p.name)} (${p.role}, ${p.rating})</option>`).join('')}
+          </select>
+        </label>
+      </div>
+
+      <div class="card" style="margin:0">
+        <div class="between"><h3>Your XI &amp; Batting Order</h3><span class="muted" style="font-size:11.5px">${xi.length}/11 · OS ${osCount}/4</span></div>
+        ${xi.map((p, idx) => `
+          <div class="xi-row">
+            <div class="row" style="gap:6px;min-width:0;flex:1">
+              <span class="xi-num">${idx + 1}</span>
+              <strong style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.name)}</strong>
+              ${p.overseas ? '<span class="pill tier-star" style="padding:1px 5px;font-size:10px">OS</span>' : ''}
+            </div>
+            <div class="row xi-ctrl" style="gap:3px;flex-wrap:nowrap">
+              <span class="muted" style="font-size:11px;margin-right:3px">${p.role}</span>
+              <button data-xi-move="${idx}" data-dir="-1" ${idx === 0 ? 'disabled' : ''} title="Move up">▲</button>
+              <button data-xi-move="${idx}" data-dir="1" ${idx === xi.length - 1 ? 'disabled' : ''} title="Move down">▼</button>
+              <button data-xi-remove="${p.id}" title="Remove from XI">✕</button>
+            </div>
+          </div>`).join('')}
+        ${xi.length < 11
+          ? `<div style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px"><div class="muted" style="font-size:11.5px">Tap bench player to add (${11 - xi.length} slot${11 - xi.length > 1 ? 's' : ''} left):</div><div class="bench-chips">${bench.map((p) => `<button class="btn-sm" data-xi-add="${p.id}">+ ${esc(p.name)} (${p.role}, ${p.rating})${p.overseas ? ' OS' : ''}</button>`).join('')}</div></div>`
+          : ''}
+      </div>
+
+      <div class="card" style="margin:0">
+        <div class="between">
+          <h3>Bowling Plan <span class="muted">(${totalOvers}/20 ov)</span></h3>
+          <button class="btn-ghost btn-sm" data-act="pm-auto-bowl">AUTO-FILL</button>
+        </div>
+        <p class="muted" style="font-size:12px">Set each bowler's overs (0–4) and phases.</p>
+        ${bowlers.map((p) => {
+          const bp = me.bowlPlan[p.id] || { overs: 0, pp: false, mid: false, death: false };
+          return `<div class="bp-row">
+            <div style="min-width:0;flex:1">
+              <strong>${esc(p.name)}</strong>
+              <div class="muted" style="font-size:10.5px">${p.role} · Bowl ${p.bowl}</div>
+            </div>
+            <div class="bp-ov">
+              <button data-bp-ov="${p.id}" data-delta="-1">−</button>
+              <strong class="mono" style="width:16px;text-align:center">${bp.overs}</strong>
+              <button data-bp-ov="${p.id}" data-delta="1">+</button>
+            </div>
+            <div class="row" style="gap:3px;flex-wrap:nowrap">
+              <button class="phase-pill ${bp.pp ? 'pp' : ''}" data-bp-ph="${p.id}" data-ph="pp">PP</button>
+              <button class="phase-pill ${bp.mid ? 'mid' : ''}" data-bp-ph="${p.id}" data-ph="mid">MID</button>
+              <button class="phase-pill ${bp.death ? 'death' : ''}" data-bp-ph="${p.id}" data-ph="death">DEATH</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
 function render() {
   let html = '';
   if (state.screen === 'home') html = renderHome();
@@ -943,6 +1055,7 @@ function render() {
   else if (state.screen === 'unsold') html = renderUnsold();
   else if (state.screen === 'squads') html = renderSquads();
   else if (state.screen === 'trade') html = renderTrade();
+  else if (state.screen === 'prematch') html = renderPreMatch();
   else if (state.screen === 'season') html = renderSeason();
   else html = renderHome();
   appEl.innerHTML = html;
@@ -1074,8 +1187,71 @@ function parseFbInput() {
 
 // Event Delegation
 document.addEventListener('click', async (e) => {
-  const btn = e.target.closest('[data-act], [data-pick-team], [data-buy-unsold], [data-squad-team], [data-toggle-xi], [data-open-card]');
+  const btn = e.target.closest('[data-act], [data-pick-team], [data-buy-unsold], [data-squad-team], [data-toggle-xi], [data-open-card], [data-tac-phase], [data-xi-move], [data-xi-remove], [data-xi-add], [data-bp-ov], [data-bp-ph]');
   if (!btn || btn.disabled) return;
+
+  if (btn.dataset.tacPhase) {
+    const me = myTeam();
+    if (!me.tactics) me.tactics = { pp: 'balanced', mid: 'balanced', death: 'attack' };
+    me.tactics[btn.dataset.tacPhase] = btn.dataset.tacVal;
+    persist();
+    render();
+    return;
+  }
+  if (btn.dataset.xiMove !== undefined) {
+    const me = myTeam();
+    const idx = Number(btn.dataset.xiMove);
+    const dir = Number(btn.dataset.dir);
+    const xi = [...(me.xiIds || [])];
+    const swap = idx + dir;
+    if (swap >= 0 && swap < xi.length) {
+      [xi[idx], xi[swap]] = [xi[swap], xi[idx]];
+      me.xiIds = xi;
+      persist();
+      render();
+    }
+    return;
+  }
+  if (btn.dataset.xiRemove) {
+    const me = myTeam();
+    me.xiIds = (me.xiIds || []).filter((id) => id !== btn.dataset.xiRemove);
+    persist();
+    render();
+    return;
+  }
+  if (btn.dataset.xiAdd) {
+    const me = myTeam();
+    const p = me.squad.find((x) => x.id === btn.dataset.xiAdd);
+    const osNow = (me.xiIds || []).filter((id) => me.squad.find((x) => x.id === id)?.overseas).length;
+    if (p && (me.xiIds || []).length < 11 && (!p.overseas || osNow < 4)) {
+      me.xiIds = [...(me.xiIds || []), p.id];
+      persist();
+      render();
+    }
+    return;
+  }
+  if (btn.dataset.bpOv) {
+    const me = myTeam();
+    if (!me.bowlPlan) buildDefaultBowlingPlan(me);
+    const id = btn.dataset.bpOv;
+    const cur = me.bowlPlan[id] || { overs: 0, pp: false, mid: false, death: false };
+    cur.overs = Math.max(0, Math.min(4, cur.overs + Number(btn.dataset.delta)));
+    me.bowlPlan[id] = cur;
+    persist();
+    render();
+    return;
+  }
+  if (btn.dataset.bpPh) {
+    const me = myTeam();
+    if (!me.bowlPlan) buildDefaultBowlingPlan(me);
+    const id = btn.dataset.bpPh;
+    const cur = me.bowlPlan[id] || { overs: 0, pp: false, mid: false, death: false };
+    cur[btn.dataset.ph] = !cur[btn.dataset.ph];
+    me.bowlPlan[id] = cur;
+    persist();
+    render();
+    return;
+  }
 
   if (btn.dataset.openCard !== undefined) {
     openScorecardId = btn.dataset.openCard || state.season?.lastCard?.id || null;
@@ -1249,13 +1425,38 @@ document.addEventListener('click', async (e) => {
   }
   else if (act === 'start-season') {
     stopTimers();
+    autoRestOfLeague = false;
     state.teams.forEach((t) => { if (t.squad.length < MIN_SQUAD) autoFillTeam(state, t, 0.5); });
     initSeason(state, state.settings.leagueFormat);
     persist();
     render();
   }
   else if (act === 'next-match') {
+    const next = getNextMatchup(state);
+    if (next && !autoRestOfLeague && (next.idA === state.myTeamId || next.idB === state.myTeamId)) {
+      buildDefaultBowlingPlan(myTeam());
+      state.screen = 'prematch';
+      render();
+      return;
+    }
     playNextMatch(state);
+    persist();
+    render();
+  }
+  else if (act === 'pm-auto-xi') { buildAutoXI(myTeam()); buildDefaultBowlingPlan(myTeam()); persist(); render(); }
+  else if (act === 'pm-auto-bowl') { buildDefaultBowlingPlan(myTeam()); persist(); render(); }
+  else if (act === 'pm-confirm') {
+    const card = playNextMatch(state);
+    state.screen = 'season';
+    openScorecardId = card?.id || null;
+    persist();
+    render();
+  }
+  else if (act === 'pm-auto-league') {
+    autoRestOfLeague = true;
+    const card = playNextMatch(state);
+    state.screen = 'season';
+    openScorecardId = card?.id || null;
     persist();
     render();
   }

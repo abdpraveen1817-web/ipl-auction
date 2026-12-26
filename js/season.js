@@ -93,15 +93,28 @@ function addCareerFromMatch(p, runs, balls, fours, sixes, wk, ballsBowled, runsC
   p.career.runsConceded += runsConceded;
 }
 
-function simulateInnings(battingXI, bowlingXI, target = null, stadium = null, batTactics = null, impactPlayer = null) {
-  let attack = bowlingXI.filter((p) => p.role === 'BOWL' || p.role === 'AR').sort((a, b) => b.bowl - a.bowl).slice(0, 5);
-  if (attack.length < 5) attack = bowlingXI.slice(-5);
+function simulateInnings(battingXI, bowlingXI, target = null, stadium = null, batTactics = null, impactPlayer = null, bowlPlan = null) {
+  let attack = [];
+  if (bowlPlan) {
+    const expanded = [];
+    Object.entries(bowlPlan).forEach(([pid, cfg]) => {
+      const p = bowlingXI.find((x) => x.id === pid);
+      if (p && cfg?.overs > 0) {
+        for (let k = 0; k < Math.min(4, cfg.overs); k++) expanded.push(p);
+      }
+    });
+    if (expanded.length >= 10) attack = expanded;
+  }
+  if (attack.length === 0) {
+    attack = bowlingXI.filter((p) => p.role === 'BOWL' || p.role === 'AR').sort((a, b) => b.bowl - a.bowl).slice(0, 5);
+    if (attack.length < 5) attack = bowlingXI.slice(-5);
+  }
 
   const pitchRun = stadium?.runMult ?? 1.0;
   const pitchWk = stadium?.wkMult ?? 1.0;
 
   const batLine = new Map(battingXI.map((p) => [p.id, { name: p.name, runs: 0, balls: 0, fours: 0, sixes: 0, out: false }]));
-  const bowlLine = new Map(attack.map((p) => [p.id, { name: p.name, balls: 0, runs: 0, wk: 0 }]));
+  const bowlLine = new Map([...new Set(attack)].map((p) => [p.id, { name: p.name, balls: 0, runs: 0, wk: 0 }]));
 
   let runs = 0;
   let w = 0;
@@ -168,7 +181,8 @@ function simulateInnings(battingXI, bowlingXI, target = null, stadium = null, ba
     else if (bl.runs >= 50) p.stats.fifties += 1;
     addCareerFromMatch(p, bl.runs, bl.balls, bl.fours, bl.sixes, 0, 0, 0);
   });
-  attack.forEach((bw) => {
+  attack.forEach((bw) => {});
+  [...new Set(attack)].forEach((bw) => {
     const bwl = bowlLine.get(bw.id);
     if (!bw.career) bw.career = emptyStats();
     bw.career.wickets += bwl.wk;
@@ -191,6 +205,51 @@ function simulateInnings(battingXI, bowlingXI, target = null, stadium = null, ba
   const topBowl = [...fullBowl].sort((a, b) => b.wk - a.wk || a.runs - b.runs).slice(0, 3);
 
   return { runs, w, balls, oversStr, topBat, topBowl, fullBat, fullBowl };
+}
+
+export function getNextMatchup(state) {
+  const s = state.season;
+  if (!s || s.champId) return null;
+  const isLeague = s.i < s.games.length;
+  let idA, idB, label;
+  if (isLeague) {
+    [idA, idB] = s.games[s.i];
+    label = `Match ${s.i + 1}`;
+  } else {
+    const k = s.i - s.games.length;
+    const seed = s.seed?.length ? s.seed : getPointsTable(state.teams).slice(0, 4).map((t) => t.id);
+    const matchups = [
+      [seed[0], seed[1]],
+      [seed[2], seed[3]],
+      [s.q[0]?.loseId, s.q[1]?.winId],
+      [s.q[0]?.winId, s.q[2]?.winId],
+    ];
+    [idA, idB] = matchups[k];
+    label = ['Qualifier 1', 'Eliminator', 'Qualifier 2', 'FINAL'][k];
+  }
+  const teamA = state.teams.find((t) => t.id === idA);
+  const teamB = state.teams.find((t) => t.id === idB);
+  const stadium = STADIUMS[idA] || { name: 'Neutral Stadium', pitch: 'Balanced', runMult: 1, wkMult: 1 };
+  return { idA, idB, teamA, teamB, label, isLeague, stadium };
+}
+
+export function buildDefaultBowlingPlan(team) {
+  const xi = getTeamXI(team);
+  const bowlers = xi.filter((p) => p.role === 'BOWL' || p.role === 'AR').sort((a, b) => b.bowl - a.bowl);
+  const pool = bowlers.length >= 5 ? bowlers : [...xi].sort((a, b) => b.bowl - a.bowl);
+  const plan = {};
+  let left = 20;
+  pool.forEach((p, idx) => {
+    const give = Math.min(4, left, idx < 5 ? 4 : 0);
+    if (give > 0) {
+      plan[p.id] = { overs: give, pp: idx < 2, mid: idx >= 1 && idx <= 4, death: idx === 0 || idx === 2 };
+      left -= give;
+    } else {
+      plan[p.id] = { overs: 0, pp: false, mid: false, death: false };
+    }
+  });
+  team.bowlPlan = plan;
+  return plan;
 }
 
 export function playNextMatch(state) {
@@ -226,8 +285,8 @@ export function playNextMatch(state) {
   const impA = teamA.impactId ? teamA.squad.find((p) => p.id === teamA.impactId) : null;
   const impB = teamB.impactId ? teamB.squad.find((p) => p.id === teamB.impactId) : null;
 
-  const inn1 = simulateInnings(xiA, xiB, null, stadium, teamA.tactics, impA);
-  const inn2 = simulateInnings(xiB, xiA, inn1.runs + 1, stadium, teamB.tactics, impB);
+  const inn1 = simulateInnings(xiA, xiB, null, stadium, teamA.tactics, impA, teamA.bowlPlan ? teamB.bowlPlan : null);
+  const inn2 = simulateInnings(xiB, xiA, inn1.runs + 1, stadium, teamB.tactics, impB, teamA.bowlPlan);
 
   const superOver = inn1.runs === inn2.runs;
   const winTeam = inn2.runs > inn1.runs ? teamB : inn2.runs < inn1.runs ? teamA : Math.random() < 0.5 ? teamA : teamB;
