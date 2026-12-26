@@ -181,6 +181,7 @@ export function nextLot(state) {
     left: state.settings.timer || 10,
     setLabel: getAuctionSet(p),
     phase: 'live',
+    bidHistory: [],
     maxMap,
   };
   state.lot = lot;
@@ -209,6 +210,7 @@ export function stepAiBid(state) {
   lot.leadId = winner.id;
   lot.bid = ask;
   lot.left = state.settings.timer || 10;
+  lot.bidHistory = [{ teamId: winner.id, bid: ask }, ...(lot.bidHistory || [])].slice(0, 6);
   return winner;
 }
 

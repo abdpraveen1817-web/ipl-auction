@@ -86,21 +86,37 @@ export function roomCode() {
   return out;
 }
 
+const EMBLEM_ICONS = {
+  CSK: `<path d="M22 23 l4-6 6 4 6-4 4 6-2 7H24z" fill="#fff3b0" stroke="#7a5200" stroke-width="1.2"/><circle cx="32" cy="30" r="2.2" fill="#7a5200"/>`,
+  DC: `<path d="M20 29 l6-9 6 5 6-5 6 9-4 5H24z" fill="#fff" opacity="0.92"/><circle cx="32" cy="24" r="3" fill="#ff3b47"/>`,
+  GT: `<polygon points="35,14 23,31 31,31 28,44 42,26 33,26" fill="#f5d77a" stroke="#fff" stroke-width="1"/>`,
+  KKR: `<path d="M24 28 l-2-9 6 3 4-7 4 7 6-3-2 9-8 4z" fill="#f7dc7e" stroke="#2d134e" stroke-width="1.2"/>`,
+  LSG: `<path d="M16 26 c7-2 11-7 16-11 5 4 9 9 16 11-5 2-9 4-16 8-7-4-11-6-16-8z" fill="#fff" opacity="0.92"/><circle cx="32" cy="24" r="4" fill="#ff8f3f"/>`,
+  MI: `<circle cx="32" cy="25" r="8" fill="none" stroke="#ffd85d" stroke-width="2.4"/><path d="M32 14v22M21 25h22M24 17l16 16M40 17L24 33" stroke="#ffd85d" stroke-width="1.6"/>`,
+  PBKS: `<path d="M21 27 c2-9 7-13 11-14 4 1 9 5 11 14 l-4 3-7-5-7 5z" fill="#ffd85d" stroke="#7d091c" stroke-width="1.2"/>`,
+  RR: `<path d="M19 29 l3-10 6 5 4-8 4 8 6-5 3 10z" fill="#ffd85d" stroke="#fff" stroke-width="1"/>`,
+  RCB: `<path d="M23 26 l3-9 6 4 6-4 3 9-9 6z" fill="#f5c542" stroke="#1a1200" stroke-width="1"/><path d="M28 19l4-4 4 4" fill="none" stroke="#f5c542" stroke-width="2"/>`,
+  SRH: `<path d="M16 29 a16 16 0 0 1 32 0z" fill="#ffcb45"/><path d="M32 10v6M20 14l4 4M44 14l-4 4M14 23h5M45 23h5" stroke="#fff3b0" stroke-width="2" stroke-linecap="round"/>`,
+};
+
 export function crestSVG(team, size = 38) {
   const id = esc(team?.id || 'IPL');
   const c1 = esc(team?.color || '#334155');
   const c2 = esc(team?.color2 || '#0f172a');
   const txt = esc(team?.text || '#ffffff');
+  const gid = `g-${id}-${size}-${Math.floor(Math.random() * 10000)}`;
+  const icon = EMBLEM_ICONS[id] || '';
   return `<svg class="crest" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true">
     <defs>
-      <linearGradient id="g-${id}-${size}" x1="0" y1="0" x2="1" y2="1">
+      <linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1">
         <stop offset="0%" stop-color="${c1}"/>
         <stop offset="100%" stop-color="${c2}"/>
       </linearGradient>
     </defs>
-    <path d="M32 4 L56 14 V33 C56 47 45 56 32 60 C19 56 8 47 8 33 V14 Z" fill="url(#g-${id}-${size})" stroke="rgba(255,255,255,0.65)" stroke-width="2.5"/>
-    <path d="M32 10 L50 18 V32 C50 43 42 50 32 54 C22 50 14 43 14 32 V18 Z" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1.2"/>
-    <text x="32" y="39" text-anchor="middle" fill="${txt}" font-family="Barlow Condensed, sans-serif" font-weight="800" font-size="${id.length > 3 ? 16 : 19}" letter-spacing="0.5">${id}</text>
+    <path d="M32 3 L57 12 V32 C57 47 46 57 32 61 C18 57 7 47 7 32 V12 Z" fill="url(#${gid})" stroke="rgba(255,255,255,0.78)" stroke-width="2.4"/>
+    <path d="M32 8 L52 15.5 V31.5 C52 43.5 43 51.5 32 55 C21 51.5 12 43.5 12 31.5 V15.5 Z" fill="rgba(0,0,0,0.16)" stroke="rgba(255,255,255,0.28)" stroke-width="1.2"/>
+    <g transform="translate(0,-1) scale(1)">${icon}</g>
+    <text x="32" y="47" text-anchor="middle" fill="${txt}" font-family="Barlow Condensed, sans-serif" font-weight="800" font-size="${id.length > 3 ? 13.5 : 15.5}" letter-spacing="0.8">${id}</text>
   </svg>`;
 }
 

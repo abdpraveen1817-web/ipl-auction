@@ -36,7 +36,10 @@ import {
   playNextMatch,
   teamNRR,
 } from './season.js';
-import { clearSave, loadGame, saveGame } from './storage.js';
+import {
+  clearSave, loadGame, saveGame,
+} from './storage.js';
+import { isMuted, sfxBid, sfxRtm, sfxSold, sfxTick, sfxUnsold, toggleMute } from './sound.js';
 import { aiAcceptsTrade, evaluateTradeOffer, executeTrade } from './trade.js';
 import {
   MEGA_SLABS,
@@ -60,12 +63,14 @@ let autoPlayTimer = null;
 let toastMsg = null;
 
 // UI filter state
-let dbFilter = { q: '', team: 'ALL', role: 'ALL', tier: 'ALL' };
+let dbFilter = { q: '', team: 'ALL', role: 'ALL', tier: 'ALL', cap: 'ALL' };
 let squadViewTeamId = null;
 let tradeDraft = { toTeamId: '', giveId: '', recvId: '', cash: 0, msg: '' };
 let retentionPicked = new Set();
 let lobbyMsg = '';
 let selectedTeamId = 'CSK';
+let totalLotsAtStart = 0;
+let nextLotTimeout = null;
 
 let state = {
   screen: 'home',
@@ -95,6 +100,7 @@ let state = {
 function stopTimers() {
   if (auctionTimer) { clearInterval(auctionTimer); auctionTimer = null; }
   if (autoPlayTimer) { clearInterval(autoPlayTimer); autoPlayTimer = null; }
+  if (nextLotTimeout) { clearTimeout(nextLotTimeout); nextLotTimeout = null; }
 }
 
 function getTeam(id) {
@@ -137,6 +143,7 @@ function renderNav() {
         ${hasTeams ? `<button class="nav-tab btn-sm ${active('squads')}" data-act="go-squads">Squads</button>` : ''}
         ${hasTeams ? `<button class="nav-tab btn-sm ${active('trade')}" data-act="go-trade">Trade Window</button>` : ''}
         ${state.season ? `<button class="nav-tab btn-sm ${active('season')}" data-act="go-season">Season</button>` : ''}
+        <button class="btn-ghost btn-sm" data-act="toggle-mute" title="Toggle sound effects (M)">${isMuted() ? '🔇 Sound Off' : '🔊 Sound On'}</button>
       </nav>
     </header>`;
 }
@@ -223,7 +230,12 @@ function renderHome() {
           </label>
         </div>
         <details style="margin:10px 0">
-          <summary class="muted" style="cursor:pointer">Firebase Config JSON (optional, saved in browser)</summary>
+          <summary class="muted" style="cursor:pointer">How to enable Online Rooms (Free Firebase Config — 60 sec)</summary>
+          <ol class="muted" style="padding-left:18px;margin:6px 0">
+            <li>Go to <strong>console.firebase.google.com</strong> → Create a free project.</li>
+            <li>Enable <strong>Firestore Database</strong> (Start in test mode).</li>
+            <li>Project Settings → Add Web App → copy the <code>firebaseConfig</code> JSON &amp; paste below:</li>
+          </ol>
           <textarea id="mp-fb" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'>${fbCfg ? esc(JSON.stringify(fbCfg, null, 2)) : ''}</textarea>
         </details>
         <div class="row">
@@ -285,6 +297,8 @@ function renderDatabase() {
       if (dbFilter.team !== 'ALL' && (dbFilter.team === 'FA' ? p.team !== '' : p.team !== dbFilter.team)) return false;
       if (dbFilter.role !== 'ALL' && p.role !== dbFilter.role) return false;
       if (dbFilter.tier !== 'ALL' && getTier(p.rating).label !== dbFilter.tier) return false;
+      if (dbFilter.cap === 'CAPPED' && !p.capped) return false;
+      if (dbFilter.cap === 'UNCAPPED' && p.capped) return false;
       if (q && !p.name.toLowerCase().includes(q) && !p.country.toLowerCase().includes(q)) return false;
       return true;
     })
@@ -311,6 +325,11 @@ function renderDatabase() {
         <select id="db-tier">
           <option value="ALL">All Tiers</option>
           ${['Elite', 'World Class', 'Star', 'Good', 'Rising'].map((t) => `<option value="${t}" ${dbFilter.tier === t ? 'selected' : ''}>${t}</option>`).join('')}
+        </select>
+        <select id="db-cap">
+          <option value="ALL">Capped &amp; Uncapped</option>
+          <option value="CAPPED" ${dbFilter.cap === 'CAPPED' ? 'selected' : ''}>Capped Only</option>
+          <option value="UNCAPPED" ${dbFilter.cap === 'UNCAPPED' ? 'selected' : ''}>Uncapped Only</option>
         </select>
       </div>
       <div class="table-wrapper" tabindex="0" role="region" aria-label="Player database">
@@ -452,9 +471,10 @@ function renderAuction() {
 
     <div class="grid-2" style="grid-template-columns:minmax(0,2fr) minmax(260px,1fr)">
       <div class="stage">
+        ${totalLotsAtStart > 0 ? `<div class="between" style="font-size:12px"><span class="muted">LOT <strong>${totalLotsAtStart - state.pool.length}</strong> / ${totalLotsAtStart}</span><span class="muted">${esc(lot.setLabel)}</span></div><div class="set-progress"><div style="width:${Math.min(100, ((totalLotsAtStart - state.pool.length) / totalLotsAtStart) * 100)}%"></div></div>` : ''}
         <div class="row" style="justify-content:center;gap:6px">
           <span class="pill ${tr.cls}">${tr.label} · ${p.rating}</span>
-          <span class="pill tier-rising">${esc(lot.setLabel)}</span>
+          <span class="pill ${p.capped ? 'tier-star' : 'tier-good'}">${p.capped ? 'Capped' : 'Uncapped'}</span>
           <span class="pill tier-star">${p.role}</span>
           ${p.overseas ? '<span class="pill tier-world">Overseas ✈️</span>' : '<span class="pill tier-good">India</span>'}
           ${p.team ? `<span class="pill tier-rising">Ex-${esc(p.team)}</span>` : ''}
@@ -471,7 +491,11 @@ function renderAuction() {
         </div>
 
         <div class="stage-price">${cr(lead ? lot.bid : basePrice(p))}</div>
-        <div style="min-height:36px">${lead ? teamBadge(lead, 30) + ` <span class="muted">leading bid</span>` : `<span class="muted">Opening at base price</span>`}</div>
+        <div style="min-height:36px">${lead ? teamBadge(lead, 32) + ` <span class="muted">leading bid</span>` : `<span class="muted">Opening at base price</span>`}</div>
+
+        <div class="bid-war" aria-label="Recent bids on this player">
+          ${(lot.bidHistory || []).map((b, i) => `<span class="bid-chip ${i === 0 ? 'latest' : ''}">${esc(b.teamId)} ${cr(b.bid)}</span>`).join('')}
+        </div>
 
         <div class="timer-bar" aria-label="Bid countdown timer">
           <div class="timer-fill ${lot.left <= 3 ? 'low' : ''}" style="width:${pct}%"></div>
@@ -483,7 +507,8 @@ function renderAuction() {
           <button class="btn-ghost" data-act="pass">Pass Lot</button>
           <button class="btn-green" data-act="quick-finish">Auto-Finish Auction</button>
         </div>
-        ${!canBid && lot.leadId !== me.id ? `<div class="muted" style="margin-top:8px">Max spendable (keeping reserve for 18 players): ${cr(maxSpendable(me))}</div>` : ''}
+        <div class="muted" style="margin-top:8px;font-size:11.5px">Shortcuts: <span class="kbd">Space</span> Bid · <span class="kbd">P</span> Pass · <span class="kbd">M</span> Sound</div>
+        ${!canBid && lot.leadId !== me.id ? `<div class="muted" style="margin-top:6px">Max spendable (keeping reserve for 18 players): ${cr(maxSpendable(me))}</div>` : ''}
       </div>
 
       <div class="card" style="margin:0">
@@ -786,10 +811,12 @@ function startAuctionTimer() {
   auctionTimer = setInterval(() => {
     if (state.screen !== 'auction' || !state.lot || state.rtmPending) return;
     if (Math.random() < 0.58 && stepAiBid(state)) {
+      sfxBid();
       render();
       return;
     }
     state.lot.left -= 1;
+    if (state.lot.left > 0 && state.lot.left <= 3) sfxTick();
     if (state.lot.left <= 0) {
       closeCurrentLot();
     } else {
@@ -819,14 +846,16 @@ function closeCurrentLot() {
   if (auctionTimer) { clearInterval(auctionTimer); auctionTimer = null; }
   const res = resolveCurrentLot(state, true);
   if (res.outcome === 'rtm_prompt') {
+    sfxRtm();
     render();
     return;
   }
-  if (res.outcome === 'sold') showBanner('sold', `SOLD! ${res.player.name} → ${res.team.name} (${cr(res.bid)})`);
-  else if (res.outcome === 'rtm_ai') showBanner('rtm', `RTM! ${res.team.name} retained ${res.player.name} (${cr(res.bid)})`);
-  else if (res.outcome === 'unsold') showBanner('unsold', `UNSOLD: ${res.player.name}`);
+  if (res.outcome === 'sold') { sfxSold(); showBanner('sold', `🔨 SOLD! ${res.player.name} → ${res.team.name} (${cr(res.bid)})`); }
+  else if (res.outcome === 'rtm_ai') { sfxRtm(); showBanner('rtm', `🟣 RTM! ${res.team.name} retained ${res.player.name} (${cr(res.bid)})`); }
+  else if (res.outcome === 'unsold') { sfxUnsold(); showBanner('unsold', `UNSOLD: ${res.player.name}`); }
   persist();
-  advanceAuction();
+  render();
+  nextLotTimeout = setTimeout(() => advanceAuction(), 950);
 }
 
 function readSetupFromDom() {
@@ -952,8 +981,10 @@ document.addEventListener('click', async (e) => {
       if (state.screen === 'auction' && state.lot) startAuctionTimer();
     }
   }
+  else if (act === 'toggle-mute') { toggleMute(); render(); }
   else if (act === 'confirm-retain') {
     applyRetentions(state, [...retentionPicked]);
+    totalLotsAtStart = state.pool.length;
     state.soldBanner = null;
     advanceAuction();
   }
@@ -965,6 +996,8 @@ document.addEventListener('click', async (e) => {
       state.lot.bid = ask;
       state.lot.leadId = me.id;
       state.lot.left = state.settings.timer || 10;
+      state.lot.bidHistory = [{ teamId: me.id, bid: ask }, ...(state.lot.bidHistory || [])].slice(0, 6);
+      sfxBid();
       render();
     }
   }
@@ -1146,7 +1179,21 @@ document.addEventListener('change', (e) => {
   } else if (t.id === 'db-team') { dbFilter.team = t.value; render(); }
   else if (t.id === 'db-role') { dbFilter.role = t.value; render(); }
   else if (t.id === 'db-tier') { dbFilter.tier = t.value; render(); }
+  else if (t.id === 'db-cap') { dbFilter.cap = t.value; render(); }
   else if (t.id === 'tr-team') { tradeDraft.toTeamId = t.value; tradeDraft.recvId = ''; tradeDraft.msg = ''; render(); }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if (e.key === 'm' || e.key === 'M') { toggleMute(); render(); return; }
+  if (state.screen === 'auction' && state.lot && !state.rtmPending) {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      document.querySelector('[data-act="bid"]')?.click();
+    } else if (e.key === 'p' || e.key === 'P') {
+      document.querySelector('[data-act="pass"]')?.click();
+    }
+  }
 });
 
 document.addEventListener('input', (e) => {

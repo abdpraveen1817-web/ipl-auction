@@ -86,7 +86,7 @@ h3 { font-size: 1.2rem; color: #e2e8ff; }
 
 .grid-2 { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
 .grid-3 { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
-.team-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); }
+.team-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
 
 /* Buttons & Inputs */
 button, select, input, textarea {
@@ -144,7 +144,7 @@ textarea { width: 100%; min-height: 82px; resize: vertical; }
 }
 .team-tile.selected { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(255, 203, 69, 0.35); background: rgba(255, 203, 69, 0.1); }
 .team-tile .meta { display: flex; flex-direction: column; min-width: 0; }
-.team-tile .tname { font-weight: 700; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.team-tile .tname { font-weight: 700; font-size: 13.5px; line-height: 1.2; }
 .team-tile .tcity { font-size: 11.5px; color: var(--muted); }
 
 .pill {
@@ -213,6 +213,20 @@ textarea { width: 100%; min-height: 82px; resize: vertical; }
 .sold-banner.rtm { background: rgba(176, 136, 255, 0.22); border: 1px solid var(--purple); color: #e2d1ff; }
 .sold-banner.unsold { background: rgba(255, 95, 109, 0.16); border: 1px solid var(--red); color: #ffb5bc; }
 @keyframes popIn { from { transform: scale(0.92); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+.bid-war { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 8px 0 6px; min-height: 26px; }
+.bid-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 9px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 700;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border);
+  animation: fadeUp 0.18s ease-out;
+}
+.bid-chip.latest { background: rgba(255, 203, 69, 0.2); border-color: var(--gold); color: var(--gold); }
+.set-progress { height: 5px; background: rgba(255, 255, 255, 0.08); border-radius: 999px; overflow: hidden; margin: 6px 0 10px; }
+.set-progress > div { height: 100%; background: linear-gradient(90deg, var(--blue), var(--gold)); transition: width 0.3s ease; }
+.kbd { font: 600 11px ui-monospace, monospace; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.06); color: var(--muted); }
 
 /* Retention Checklist */
 .ret-list { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
