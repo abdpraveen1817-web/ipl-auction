@@ -1,18 +1,28 @@
 import { loadFirebaseConfig, saveFirebaseConfig } from './storage.js';
 import { roomCode } from './utils.js';
 
+const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyA3dG-r8cqM3zeaiTqSCDVMlS13Hy_uWaQ',
+  authDomain: 'ipl-auction-5b7b1.firebaseapp.com',
+  projectId: 'ipl-auction-5b7b1',
+  storageBucket: 'ipl-auction-5b7b1.firebasestorage.app',
+  messagingSenderId: '426830916776',
+  appId: '1:426830916776:web:dc99e92ca94f39f73be69d',
+  measurementId: 'G-2GMJ5V2N5E',
+};
+
 let fbApp = null;
 let db = null;
 let unsub = null;
 
 export function getSavedConfig() {
-  return loadFirebaseConfig();
+  return loadFirebaseConfig() || DEFAULT_FIREBASE_CONFIG;
 }
 
 export async function initFirebase(config) {
-  const cfg = config || loadFirebaseConfig();
+  const cfg = config || loadFirebaseConfig() || DEFAULT_FIREBASE_CONFIG;
   if (!cfg || !cfg.apiKey || !cfg.projectId) {
-    throw new Error('Paste a valid Firebase config object (apiKey, authDomain, projectId, appId).');
+    throw new Error('Invalid Firebase config object (apiKey, authDomain, projectId, appId).');
   }
   const { initializeApp, getApps } = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js');
   const firestore = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js');

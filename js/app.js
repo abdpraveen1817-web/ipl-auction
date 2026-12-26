@@ -231,13 +231,9 @@ function renderHome() {
             <input id="mp-code" placeholder="ABC123" value="${esc(urlRoom)}">
           </label>
         </div>
-        <details style="margin:10px 0">
-          <summary class="muted" style="cursor:pointer">How to enable Online Rooms (Free Firebase Config — 60 sec)</summary>
-          <ol class="muted" style="padding-left:18px;margin:6px 0">
-            <li>Go to <strong>console.firebase.google.com</strong> → Create a free project.</li>
-            <li>Enable <strong>Firestore Database</strong> (Start in test mode).</li>
-            <li>Project Settings → Add Web App → copy the <code>firebaseConfig</code> JSON &amp; paste below:</li>
-          </ol>
+        <div class="alert alert-ok" style="margin:8px 0">✅ Online multiplayer is <strong>connected &amp; ready</strong> (Firebase <code>ipl-auction-5b7b1</code>). Just enter your name and click <strong>Create Online Room</strong>!</div>
+        <details style="margin:8px 0">
+          <summary class="muted" style="cursor:pointer">Advanced: Use a different Firebase project</summary>
           <textarea id="mp-fb" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'>${fbCfg ? esc(JSON.stringify(fbCfg, null, 2)) : ''}</textarea>
         </details>
         <div class="row">
