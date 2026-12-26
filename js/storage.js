@@ -33,6 +33,8 @@ export function serializeState(state) {
   // Store pure JSON-safe snapshot (team ids instead of object refs in season/lot)
   return {
     screen: state.screen,
+    seasonNumber: state.seasonNumber || 1,
+    tradeStage: state.tradeStage || 'post',
     settings: state.settings,
     myTeamId: state.myTeamId,
     teams: state.teams.map((t) => ({

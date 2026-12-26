@@ -40,7 +40,78 @@ export function retentionCost(list, mode) {
   if (mode === 'mega') {
     return fix(list.reduce((s, _, i) => s + (MEGA_SLABS[i] ?? 10), 0));
   }
-  return fix(list.reduce((s, p) => s + fairSalary(p), 0));
+  // Mini auction: retention cost is the EXACT price paid in the previous auction
+  return fix(list.reduce((s, p) => s + (p.acquiredFor > 0 ? p.acquiredFor : fairSalary(p)), 0));
+}
+
+export function playerRetentionPrice(p, mode, indexInList = 0) {
+  if (mode === 'mega') return MEGA_SLABS[indexInList] ?? 10;
+  return fix(p.acquiredFor > 0 ? p.acquiredFor : fairSalary(p));
+}
+
+export function startFreshSeason1Auction(state) {
+  // Season 1 fresh start: ALL teams start empty (0 players, full purse) and ALL 326 players enter the auction!
+  state.seasonNumber = 1;
+  state.hasPlayedAuction = false;
+  state.tradeStage = 'post';
+  state.teams.forEach((t) => {
+    t.squad = [];
+    t.old = [];
+    t.purse = fix(state.settings.purse);
+    t.initialPurse = fix(state.settings.purse);
+    t.rtm = 0;
+    t.xiIds = [];
+    t.impactId = null;
+  });
+  const pool = state.allPlayers.map((p) => resetPlayerStats({ ...p, team: '', acquiredFor: 0, retained: false }));
+  const setRank = (p) => {
+    if (p.rating >= 90) return 0;
+    if (p.rating >= 82 && !p.overseas) return 1;
+    if (p.rating >= 82 && p.overseas) return 2;
+    if (p.capped) return 3;
+    return 4;
+  };
+  pool.sort((a, b) => setRank(a) - setRank(b) || b.rating - a.rating);
+  state.pool = pool;
+  state.unsold = [];
+  state.soldLog = [];
+  state.rtmPending = null;
+  state.lot = null;
+  state.soldBanner = null;
+}
+
+export function prepareNextSeason(state, nextMode, nextPurse) {
+  state.seasonNumber = (state.seasonNumber || 1) + 1;
+  state.settings.mode = nextMode;
+  state.settings.purse = fix(nextPurse || state.settings.purse);
+  state.teams.forEach((t) => {
+    // Carry forward exact squads & prices from the completed season!
+    t.old = [...t.squad]
+      .sort((a, b) => b.rating - a.rating)
+      .map((p) => resetPlayerStats({ ...p, originTeam: t.id, acquiredFor: fix(p.acquiredFor > 0 ? p.acquiredFor : fairSalary(p)) }));
+    t.purse = fix(state.settings.purse);
+    t.initialPurse = fix(state.settings.purse);
+    t.rtm = 0;
+    t.P = 0; t.W = 0; t.L = 0; t.pts = 0; t.rf = 0; t.of = 0; t.ra = 0; t.oa = 0;
+  });
+  state.pool = [];
+  state.unsold = [];
+  state.soldLog = [];
+  state.lot = null;
+  state.rtmPending = null;
+  state.soldBanner = null;
+  state.season = null;
+  // Mini auction opens pre-auction Trade Window BEFORE Retention!
+  if (nextMode === 'mini') {
+    state.teams.forEach((t) => {
+      t.squad = [...t.old];
+    });
+    state.tradeStage = 'pre_mini';
+    state.screen = 'trade';
+  } else {
+    state.tradeStage = 'post';
+    state.screen = 'retention';
+  }
 }
 
 export function maxRtmForRetained(retainedCount, settings) {
@@ -120,7 +191,13 @@ export function applyRetentions(state, myRetainedIds) {
     }
 
     const cost = retentionCost(kept, settings.mode);
-    t.squad = kept.map((p) => resetPlayerStats({ ...p, acquiredFor: settings.mode === 'mega' ? MEGA_SLABS[kept.indexOf(p)] ?? 10 : fairSalary(p), retained: true }));
+    t.squad = kept.map((p, idx) =>
+      resetPlayerStats({
+        ...p,
+        acquiredFor: playerRetentionPrice(p, settings.mode, idx),
+        retained: true,
+      })
+    );
     t.purse = fix(settings.purse - cost);
     t.rtm = maxRtmForRetained(kept.length, settings);
 
@@ -231,7 +308,7 @@ export function resolveCurrentLot(state, allowHumanRtm = true) {
   }
 
   const winner = state.teams.find((t) => t.id === leadId);
-  const oldTeam = p.team ? state.teams.find((t) => t.id === p.team) : null;
+  const oldTeam = (p.originTeam || p.team) ? state.teams.find((t) => t.id === (p.originTeam || p.team)) : null;
 
   // Check RTM eligibility in Mega Auction
   if (

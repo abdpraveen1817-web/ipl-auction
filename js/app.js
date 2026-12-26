@@ -12,9 +12,12 @@ import {
   maxSpendable,
   nextAskPrice,
   nextLot,
+  playerRetentionPrice,
+  prepareNextSeason,
   resolveCurrentLot,
   retentionCost,
   skipToTradeWindowLoadCurrentSquads,
+  startFreshSeason1Auction,
   stepAiBid,
   unsoldDiscountPrice,
 } from './auction.js';
@@ -76,6 +79,8 @@ let openScorecardId = null;
 
 let state = {
   screen: 'home',
+  seasonNumber: 1,
+  tradeStage: 'post',
   allPlayers: [],
   settings: {
     mode: 'mega',
@@ -176,9 +181,10 @@ function renderHome() {
       <p>Full Mega &amp; Mini auctions, retention &amp; RTM cards, smart AI rivals, unsold half-price round, trade window, online rooms, and ball-by-ball season simulation with Orange &amp; Purple Caps.</p>
       <div class="row" style="justify-content:center">
         ${saved ? `<button class="btn-green btn-lg" data-act="continue-save">Continue Saved Game</button>` : ''}
-        <button class="btn-gold btn-lg" data-act="start-new">Start Auction</button>
+        <button class="btn-gold btn-lg" data-act="start-new">Start Fresh Season 1 Auction</button>
         <button class="btn-ghost btn-lg" data-act="host-skip-trade">Skip Directly to Trade Window</button>
       </div>
+      <p style="font-size:12px;margin:10px auto 0">Season 1 starts with <strong>empty squads (0 players)</strong> — all ${basePlayers.length} players enter the auction. From Season 2 onwards, pick <strong>Mini</strong> or <strong>Mega</strong> auction with retentions based on who you bought!</p>
     </section>
 
     <div class="card">
@@ -381,7 +387,7 @@ function renderRetention() {
     ${renderNav()}
     <div class="card">
       <div class="between">
-        <div class="row">${crestSVG(me, 48)}<div><h2>${esc(me.name)} — Retention Room</h2><span class="muted">${isMega ? `Mega Auction: retain up to ${s.maxRetain || 5} players (${s.rtmRule === 'house3' ? 'House rule: 5→1, 2→3 RTM' : 'Standard: RTM = 6 − retained'})` : 'Mini Auction: unlimited retentions within purse, no RTM'}</span></div></div>
+        <div class="row">${crestSVG(me, 48)}<div><h2>Season ${state.seasonNumber || 1} — ${esc(me.name)} Retention</h2><span class="muted">${isMega ? `Mega Auction: retain up to ${s.maxRetain || 5} players (${s.rtmRule === 'house3' ? 'House rule: 5→1, 2→3 RTM' : 'Standard: RTM = 6 − retained'})` : 'Mini Auction: unlimited retentions · cost = exact price paid in the previous auction (No RTM)'}</span></div></div>
         <div class="row">
           <button class="btn-ghost" data-act="host-skip-trade">Skip to Trade Window</button>
           <button class="btn-gold btn-lg" data-act="confirm-retain" ${valid ? '' : 'disabled'}>Confirm &amp; Enter Auction</button>
@@ -406,12 +412,14 @@ function renderRetention() {
             const on = retentionPicked.has(p.id);
             const tr = getTier(p.rating);
             const idx = kept.findIndex((x) => x.id === p.id);
-            const slotCost = isMega ? (on ? MEGA_SLABS[idx] ?? 10 : MEGA_SLABS[kept.length] ?? 10) : null;
+            const slotCost = isMega
+              ? (on ? MEGA_SLABS[idx] ?? 10 : MEGA_SLABS[kept.length] ?? 10)
+              : playerRetentionPrice(p, 'mini', idx);
             return `<label class="ret-item ${on ? 'checked' : ''}">
               <input type="checkbox" data-ret-id="${p.id}" ${on ? 'checked' : ''}>
               <div style="flex:1;min-width:0">
                 <div><strong>${esc(p.name)}</strong> ${p.overseas ? '✈️' : ''}</div>
-                <div class="muted">${p.role} · Age ${p.age} · ${esc(p.country)} ${isMega && on ? `· <strong>${cr(slotCost)}</strong>` : ''}</div>
+                <div class="muted">${p.role} · Age ${p.age} · ${esc(p.country)} · <strong>${cr(slotCost)}</strong>${isMega ? '' : ' (prev. bid)'}</div>
               </div>
               <span class="pill ${tr.cls}">${p.rating}</span>
             </label>`;
@@ -667,15 +675,19 @@ function renderTrade() {
   if (!tradeDraft.toTeamId || tradeDraft.toTeamId === me.id) tradeDraft.toTeamId = others[0]?.id || '';
   const partner = getTeam(tradeDraft.toTeamId);
 
+  const isPreMini = state.tradeStage === 'pre_mini';
   return `
     ${renderNav()}
     <div class="card">
       <div class="between">
         <div>
-          <h2>Trade Window</h2>
-          <p class="muted">Swap players or add cash between franchises. Both teams must keep valid squads &amp; max 8 overseas.</p>
+          <span class="pill ${isPreMini ? 'tier-elite' : 'tier-star'}">${isPreMini ? `Season ${state.seasonNumber} · Pre-Auction Mini Trade Window` : `Season ${state.seasonNumber || 1} · Post-Auction Trade Window`}</span>
+          <h2 style="margin-top:4px">Trade Window</h2>
+          <p class="muted">${isPreMini ? 'Trade players from your previous season squads BEFORE retention &amp; the mini auction.' : 'Swap players or add cash between franchises. Both teams must keep valid squads &amp; max 8 overseas.'}</p>
         </div>
-        <button class="btn-gold btn-lg" data-act="start-season">Finish Trades &amp; Start Season</button>
+        ${isPreMini
+          ? `<button class="btn-gold btn-lg" data-act="finish-pre-mini-trade">Proceed to Mini Retention ›</button>`
+          : `<button class="btn-gold btn-lg" data-act="start-season">Finish Trades &amp; Start Season</button>`}
       </div>
       <div class="grid-2" style="margin-top:12px">
         <div class="card" style="margin:0;background:var(--card-2)">
@@ -812,6 +824,24 @@ function renderSeason() {
         </div>
       </div>
 
+      ${champ
+        ? `<div class="card" style="margin-top:12px;background:var(--card-2);border-color:var(--gold)">
+            <h3>Continue to Season ${(state.seasonNumber || 1) + 1}</h3>
+            <p class="muted">Retentions are now unlocked based on the exact players each team bought in Season ${state.seasonNumber || 1}.</p>
+            <div class="row">
+              <label class="field">Next Auction Type
+                <select id="next-mode">
+                  <option value="mini">Mini Auction (Pre &amp; Post Trade Window · Retain at exact paid price)</option>
+                  <option value="mega">Mega Auction (Retain up to 5 + RTM · Post Trade Window)</option>
+                </select>
+              </label>
+              <label class="field">Next Season Purse (₹ Cr)
+                <input id="next-purse" type="number" min="60" max="300" step="5" value="${state.settings.purse}">
+              </label>
+              <button class="btn-amber btn-lg" data-act="next-season" style="align-self:flex-end">Start Season ${(state.seasonNumber || 1) + 1} ›</button>
+            </div>
+          </div>`
+        : ''}
       ${card
         ? `<div class="score-hero" style="margin-top:12px">
             <div>${teamBadge(getTeam(card.teamA.id), 36)}<div class="score-big">${esc(card.teamA.score)} <span class="muted" style="font-size:1rem">(${esc(card.teamA.overs)})</span></div><div class="muted">${card.teamA.topBat.map((b) => `${esc(b.name)} ${b.runs}(${b.balls})`).join(' · ')}</div></div>
@@ -968,27 +998,33 @@ function initFreshGame(goToTradeDirectly = false) {
   state.rtmPending = null;
 
   if (goToTradeDirectly) {
+    state.seasonNumber = 1;
+    state.tradeStage = 'post';
     skipToTradeWindowLoadCurrentSquads(state);
     persist();
     render();
     return;
   }
 
-  // Pre-select suggested retentions
+  // First-time room / Season 1: EVERY team starts EMPTY (0 players, full purse) and ALL players enter the auction!
+  startFreshSeason1Auction(state);
+  totalLotsAtStart = state.pool.length;
+  advanceAuction();
+}
+
+function seedRetentionSuggestions() {
   const me = myTeam();
   retentionPicked = new Set();
   let running = 0;
   me.old.forEach((p, idx) => {
+    const c = playerRetentionPrice(p, state.settings.mode, idx);
     if (state.settings.mode === 'mega') {
       if (idx < 4) retentionPicked.add(p.id);
-    } else if (running + 4 < state.settings.purse - 12 && idx < 10) {
+    } else if (running + c < state.settings.purse - 12 && idx < 14) {
       retentionPicked.add(p.id);
-      running += 4;
+      running += c;
     }
   });
-  state.screen = 'retention';
-  persist();
-  render();
 }
 
 function parseFbInput() {
@@ -1152,6 +1188,27 @@ document.addEventListener('click', async (e) => {
     }
     executeTrade(state, check);
     tradeDraft = { toTeamId, giveId: '', recvId: '', cash: 0, msg: ai.note, ok: true };
+    persist();
+    render();
+  }
+  else if (act === 'next-season') {
+    stopTimers();
+    const nextMode = document.getElementById('next-mode')?.value || 'mini';
+    const nextPurse = Math.max(60, Number(document.getElementById('next-purse')?.value) || state.settings.purse);
+    prepareNextSeason(state, nextMode, nextPurse);
+    if (nextMode === 'mega') seedRetentionSuggestions();
+    persist();
+    render();
+  }
+  else if (act === 'finish-pre-mini-trade') {
+    // Carry pre-mini traded squads forward into retention selection!
+    state.teams.forEach((t) => {
+      t.old = [...t.squad].sort((a, b) => b.rating - a.rating).map((p) => ({ ...p, originTeam: t.id }));
+      t.squad = [];
+    });
+    state.tradeStage = 'post';
+    seedRetentionSuggestions();
+    state.screen = 'retention';
     persist();
     render();
   }
